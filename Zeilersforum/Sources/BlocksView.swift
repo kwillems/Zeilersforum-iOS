@@ -13,10 +13,7 @@ struct BlocksView: View {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 switch block {
                 case .text(let html):
-                    Text(RichText.attributed(html))
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    RichTextView(html: html)
                 case .image(let src, let link):
                     PostImage(src: src) { onImage(bigImage(src: src, link: link)) }
                 case .quote(let inner):
@@ -147,6 +144,51 @@ struct AttachmentsView: View {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Opgemaakte tekst: alinea's, en lijstpunten met het bolletje (of nummer) ernaast, zodat lange
+/// punten netjes inspringen onder de tekst in plaats van onder het bolletje.
+struct RichTextView: View {
+    let html: String
+    @ScaledMetric(relativeTo: .body) private var indent: CGFloat = 22
+
+    var body: some View {
+        let paragraphs = RichText.paragraphs(html)
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(paragraphs.enumerated()), id: \.offset) { i, p in
+                paragraph(p)
+                    .padding(.top, i == 0 ? 0 : spacing(before: p, after: paragraphs[i - 1]))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private func paragraph(_ p: RichParagraph) -> some View {
+        switch p {
+        case .text(let t):
+            Text(t)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        case .item(let marker, let depth, let t):
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                Text(marker)
+                    .monospacedDigit()
+                    .frame(width: indent, alignment: .leading)
+                Text(t)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.leading, CGFloat(depth) * indent)
+        }
+    }
+
+    /// Weinig ruimte tussen punten van een lijst, wat meer tussen alinea's en rond een lijst.
+    private func spacing(before p: RichParagraph, after prev: RichParagraph) -> CGFloat {
+        switch (prev, p) {
+        case (.item, .item): return 4
+        default: return 8
         }
     }
 }

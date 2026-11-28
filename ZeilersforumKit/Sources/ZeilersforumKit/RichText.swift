@@ -3,19 +3,42 @@ import Foundation
 import SwiftSoup
 import SwiftUI
 
-/// Zet de (vereenvoudigde) HTML van een tekstblok om in een AttributedString voor SwiftUI:
+/// Een stuk opgemaakte tekst: een gewone alinea, of een punt uit een lijst (met bolletje of nummer).
+/// Lijstpunten worden apart getoond, zodat lange punten netjes inspringen onder de tekst.
+public enum RichParagraph: Equatable {
+    case text(AttributedString)
+    /// [marker] is "•" of "1." (leeg voor een vervolgalinea binnen een punt); [depth] = nesting (0 = bovenste lijst).
+    case item(marker: String, depth: Int, text: AttributedString)
+}
+
+/// Zet de (vereenvoudigde) HTML van een tekstblok om in opgemaakte tekst voor SwiftUI:
 /// vet, cursief, onderstreept, doorgehaald, links, kleur, lijsten, koppen en code.
 public enum RichText {
 
-    public static func attributed(_ html: String) -> AttributedString {
+    /// De tekst als alinea's en lijstpunten.
+    public static func paragraphs(_ html: String) -> [RichParagraph] {
         guard let doc = try? SwiftSoup.parseBodyFragment(html, ForumParser.base), let body = doc.body() else {
-            return AttributedString(html)
+            return [.text(AttributedString(html))]
         }
+        let b = Builder()
+        walk(body, b, Style())
+        b.flush()
+        return b.paragraphs
+    }
+
+    /// Alles als één AttributedString (lijstpunten op eigen regels, zonder inspringen).
+    public static func attributed(_ html: String) -> AttributedString {
         var out = AttributedString()
-        var ctx = Context()
-        walk(body, &out, &ctx, Style())
-        // Witregels aan begin en eind weghalen, en meer dan één lege regel samenvoegen.
-        return trimNewlines(out)
+        for (i, p) in paragraphs(html).enumerated() {
+            if i > 0 { out.append(AttributedString("\n")) }
+            switch p {
+            case .text(let t): out.append(t)
+            case .item(let marker, let depth, let t):
+                out.append(AttributedString(String(repeating: "    ", count: depth) + (marker.isEmpty ? "" : marker + " ")))
+                out.append(t)
+            }
+        }
+        return out
     }
 
     /// Alleen de platte tekst (voor zoekfragmenten e.d.).
@@ -32,17 +55,32 @@ public enum RichText {
         var scale: CGFloat = 1
     }
 
-    private struct Context {
+    /// Verzamelt alinea's; [current] is de tekst die nog niet is afgesloten.
+    private final class Builder {
+        var paragraphs: [RichParagraph] = []
+        var current = AttributedString()
+        /// Bij welk lijstpunt de huidige tekst hoort (nil = gewone alinea).
+        var item: (marker: String, depth: Int)?
         var listStack: [(ordered: Bool, n: Int)] = []
+
+        func flush() {
+            let t = RichText.trimNewlines(current)
+            current = AttributedString()
+            guard !t.characters.isEmpty else { return }
+            if let item { paragraphs.append(.item(marker: item.marker, depth: item.depth, text: t)) }
+            else { paragraphs.append(.text(t)) }
+        }
+
+        var atLineStart: Bool { current.characters.isEmpty || current.characters.last == "\n" }
+
+        func newline() {
+            if let last = current.characters.last, last != "\n" { current.append(AttributedString("\n")) }
+        }
     }
 
     private static let blockTags: Set<String> = ["p", "div", "ul", "ol", "li", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "table", "tr", "center", "hr", "dl", "dd", "dt"]
 
-    private static func newline(_ out: inout AttributedString) {
-        if let last = out.characters.last, last != "\n" { out.append(AttributedString("\n")) }
-    }
-
-    private static func append(_ text: String, _ out: inout AttributedString, _ s: Style) {
+    private static func append(_ text: String, _ b: Builder, _ s: Style) {
         var a = AttributedString(text)
         if !s.intent.isEmpty { a.inlinePresentationIntent = s.intent }
         if s.underline { a.underlineStyle = .single }
@@ -50,28 +88,33 @@ public enum RichText {
         if let l = s.link { a.link = l }
         if let c = s.color { a.foregroundColor = c }
         if s.scale != 1 { a.font = .system(size: 17 * s.scale) }
-        out.append(a)
+        b.current.append(a)
     }
 
-    private static func walk(_ el: Element, _ out: inout AttributedString, _ ctx: inout Context, _ style: Style) {
+    private static func walk(_ el: Element, _ b: Builder, _ style: Style) {
         for node in el.getChildNodes() {
             if let t = node as? TextNode {
                 // Witruimte samenvoegen zoals een browser, behalve in <pre>.
                 var text = t.getWholeText()
                 if !inPre(t) {
                     text = text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-                    if out.characters.last == "\n" || out.characters.isEmpty { text = String(text.drop { $0 == " " }) }
+                    if b.atLineStart { text = String(text.drop { $0 == " " }) }
+                    // Witruimte tussen de punten van een lijst hoort nergens bij.
+                    if (el.tagName() == "ul" || el.tagName() == "ol") && text.trimmingCharacters(in: .whitespaces).isEmpty { continue }
                 }
-                if !text.isEmpty { append(text, &out, style) }
+                if !text.isEmpty { append(text, b, style) }
                 continue
             }
             guard let e = node as? Element else { continue }
             let tag = e.tagName()
             var s = style
             switch tag {
-            case "br": out.append(AttributedString("\n")); continue
+            case "br":
+                // Een <br> direct in een lijst (tussen de punten) geeft geen lege regel.
+                if el.tagName() == "ul" || el.tagName() == "ol" { continue }
+                b.current.append(AttributedString("\n")); continue
             case "script", "style", "img", "iframe": continue
-            case "hr": newline(&out); append("────────", &out, Style(color: .secondary)); out.append(AttributedString("\n")); continue
+            case "hr": b.newline(); append("────────", b, Style(color: .secondary)); b.current.append(AttributedString("\n")); continue
             case "b", "strong": s.intent.insert(.stronglyEmphasized)
             case "i", "em": s.intent.insert(.emphasized)
             case "u", "ins": s.underline = true
@@ -86,28 +129,38 @@ public enum RichText {
             if let c = colorOf(e) { s.color = c }
             if let size = sizeOf(e) { s.scale = size }
 
-            let isBlock = blockTags.contains(tag) || e.classes.contains("kmsgtext-code")
-            if isBlock { newline(&out) }
             switch tag {
             case "ul", "ol":
-                ctx.listStack.append((tag == "ol", 0))
-                walk(e, &out, &ctx, s)
-                ctx.listStack.removeLast()
+                // De lijst begint een nieuw stuk; tekst ervoor (ook van een bovenliggend punt) eerst afsluiten.
+                b.flush()
+                let outer = b.item
+                b.listStack.append((tag == "ol", 0))
+                walk(e, b, s)
+                b.flush()
+                b.listStack.removeLast()
+                // Tekst na een geneste lijst hoort nog bij het bovenliggende punt (zonder nieuw bolletje).
+                b.item = outer.map { (marker: "", depth: $0.depth) }
             case "li":
-                let depth = max(0, ctx.listStack.count - 1)
-                var bullet = "•"
-                if var top = ctx.listStack.popLast() {
+                b.flush()
+                let depth = max(0, b.listStack.count - 1)
+                var marker = "•"
+                if var top = b.listStack.popLast() {
                     top.n += 1
-                    if top.ordered { bullet = "\(top.n)." }
-                    ctx.listStack.append(top)
+                    if top.ordered { marker = "\(top.n)." }
+                    b.listStack.append(top)
                 }
-                append(String(repeating: "    ", count: depth) + bullet + " ", &out, style)
-                walk(e, &out, &ctx, s)
+                let outer = b.item
+                b.item = (marker, depth)
+                walk(e, b, s)
+                b.flush()
+                b.item = outer
             default:
-                walk(e, &out, &ctx, s)
+                let isBlock = blockTags.contains(tag) || e.classes.contains("kmsgtext-code")
+                if isBlock { b.newline() }
+                walk(e, b, s)
+                if isBlock { b.newline() }
+                if tag == "p" { b.current.append(AttributedString("\n")) }
             }
-            if isBlock { newline(&out) }
-            if tag == "p" { out.append(AttributedString("\n")) }
         }
     }
 
@@ -150,7 +203,7 @@ public enum RichText {
         return nil
     }
 
-    private static func trimNewlines(_ s: AttributedString) -> AttributedString {
+    fileprivate static func trimNewlines(_ s: AttributedString) -> AttributedString {
         var s = s
         while let f = s.characters.first, f == "\n" || f == " " { s.removeSubrange(s.startIndex..<s.index(afterCharacter: s.startIndex)) }
         while let l = s.characters.last, l == "\n" || l == " " {

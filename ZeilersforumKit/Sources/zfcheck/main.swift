@@ -182,10 +182,24 @@ section("Blokken: tekst, smiley, citaat, foto, video") { _ in
 section("Opgemaakte tekst") { _ in
     let a = RichText.attributed(#"<br>Hallo <b>vet</b> en <a href="/index.php/x">link</a><br><br><br><br><ul><li>een</li><li>twee</li></ul><span style="color: #ff0000">rood</span>"#)
     let s = String(a.characters)
-    check(s == "Hallo vet en link\n\n• een\n• twee\nrood", "tekst: \(s.debugDescription)")
+    check(s == "Hallo vet en link\n• een\n• twee\nrood", "tekst: \(s.debugDescription)")
     check(a.runs.contains { $0.link?.absoluteString == "https://zeilersforum.nl/index.php/x" }, "link absoluut")
     check(a.runs.contains { $0.inlinePresentationIntent == .stronglyEmphasized }, "vet")
     check(a.runs.contains { $0.foregroundColor != nil }, "kleur")
+}
+
+section("Lijsten als losse punten") { _ in
+    // Zoals het forum een lijst met [ul][li] opmaakt: regeleinden tussen de punten worden <br>.
+    let html = #"<b>Wat kan de app?</b><br><ul class="bbcode_list"><br>  <li>Recent: de recente discussies</li><br>  <li>Forum: alle categorieën<ol><li>sub</li></ol>en meer</li><br></ul>Tot slot."#
+    let p = RichText.paragraphs(html)
+    check(p.count == 6, "6 stukken (kreeg \(p.count): \(p.map { String(describing: $0).prefix(60) })")
+    guard p.count == 6 else { return }
+    if case .text(let t) = p[0] { check(String(t.characters) == "Wat kan de app?", "kop: \(String(t.characters).debugDescription)") } else { check(false, "kop is tekst") }
+    if case .item(let m, let d, let t) = p[1] { check(m == "•" && d == 0 && String(t.characters) == "Recent: de recente discussies", "punt 1") } else { check(false, "punt 1") }
+    if case .item(let m, _, let t) = p[2] { check(m == "•" && String(t.characters) == "Forum: alle categorieën", "punt 2: \(String(t.characters).debugDescription)") } else { check(false, "punt 2") }
+    if case .item(let m, let d, let t) = p[3] { check(m == "1." && d == 1 && String(t.characters) == "sub", "genest punt") } else { check(false, "genest punt") }
+    if case .item(let m, let d, let t) = p[4] { check(m == "" && d == 0 && String(t.characters) == "en meer", "vervolg van punt 2") } else { check(false, "vervolg") }
+    if case .text(let t) = p[5] { check(String(t.characters) == "Tot slot.", "tekst na lijst") } else { check(false, "tekst na lijst") }
 }
 
 section("Opgemaakte tekst in echt onderwerp", "topic.html") { html in
