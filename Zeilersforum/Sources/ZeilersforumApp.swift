@@ -13,6 +13,7 @@ struct ZeilersforumApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
+                .detectWideScreen()
                 .environment(app)
                 .tint(.zfBlue)
         }
@@ -100,6 +101,7 @@ struct TabStack<Root: View>: View {
                     }
                 }
         }
+        .readingWidth()
         .environment(\.navigate, { path.append($0) })
         .environment(\.openURL, OpenURLAction { url in
             let s = url.absoluteString

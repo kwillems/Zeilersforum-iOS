@@ -91,7 +91,7 @@ struct ComposeView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if form != nil { editor }
+                if form != nil { editor.readingTextSize().readingColumn() }
                 else if let loadError { ErrorView(message: loadError) { Task { await loadForm() } } }
                 else { ProgressView() }
             }
@@ -462,6 +462,8 @@ private struct PreviewSheet: View {
                     ProgressView().padding(40)
                 }
             }
+            .readingTextSize()
+            .readingWidth()
             .navigationTitle("Voorbeeld")
             .inlineTitle()
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Klaar") { dismiss() } } }

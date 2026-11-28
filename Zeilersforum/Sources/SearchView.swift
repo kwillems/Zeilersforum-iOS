@@ -57,6 +57,7 @@ struct SearchView: View {
             if let error { Text(error).foregroundStyle(.red) }
             if searching { HStack { Spacer(); ProgressView(); Spacer() } }
         }
+        .readingTextSize()
         .navigationTitle("Zoeken")
         .alwaysSearchable(text: $query, prompt: "Zoek op het forum")
         .onSubmit(of: .search) { Task { await search() } }

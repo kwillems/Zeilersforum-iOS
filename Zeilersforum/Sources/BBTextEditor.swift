@@ -7,13 +7,14 @@ import UIKit
 /// Het berichtveld. Een UITextView, omdat de opmaakknoppen de selectie en de cursor nodig hebben.
 struct BBTextEditor: UIViewRepresentable {
     @Binding var value: EditorText
+    /// De lettergrootte van de app (op de iPad groter, zie ReadingLayout); UIKit volgt die niet vanzelf.
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeUIView(context: Context) -> UITextView {
         let tv = UITextView()
-        tv.font = .preferredFont(forTextStyle: .body)
-        tv.adjustsFontForContentSizeCategory = true
+        tv.font = font
         tv.backgroundColor = .clear
         tv.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
         tv.keyboardDismissMode = .interactive
@@ -27,6 +28,7 @@ struct BBTextEditor: UIViewRepresentable {
 
     func updateUIView(_ tv: UITextView, context: Context) {
         context.coordinator.parent = self
+        if tv.font != font { tv.font = font }
         guard !context.coordinator.updating else { return }
         if tv.text != value.text {
             // Via de opmaakknoppen: als één stap ongedaan te maken.
@@ -42,6 +44,11 @@ struct BBTextEditor: UIViewRepresentable {
             tv.scrollRangeToVisible(sel)
             context.coordinator.updating = false
         }
+    }
+
+    private var font: UIFont {
+        .preferredFont(forTextStyle: .body,
+                       compatibleWith: UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize)))
     }
 
     private func clamp(_ r: NSRange, _ text: String) -> NSRange {

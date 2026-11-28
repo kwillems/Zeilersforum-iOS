@@ -23,6 +23,7 @@ struct MineView: View {
                             Text("Zelf gestart").tag(true)
                         }
                         .pickerStyle(.segmented)
+                        .readingColumn()
                         .padding(.horizontal).padding(.vertical, 6)
                         .background(.bar)
                     }
@@ -45,6 +46,7 @@ struct LoginPrompt: View {
         } actions: {
             Button("Inloggen") { showLogin = true }.buttonStyle(.borderedProminent)
         }
+        .readingTextSize()
         .sheet(isPresented: $showLogin) { LoginView() }
     }
 }
@@ -101,6 +103,7 @@ struct SettingsSheet: View {
     var body: some View {
         NavigationStack {
             SettingsView()
+                .readingWidth()
                 .navigationDestination(for: Route.self) { route in
                     if case .hiddenTopics = route { HiddenTopicsView() }
                 }
@@ -149,6 +152,8 @@ struct LoginView: View {
                         .font(.footnote)
                 }
             }
+            .readingTextSize()
+            .readingWidth()
             .navigationTitle("Inloggen")
             .inlineTitle()
             .toolbar {
@@ -235,6 +240,7 @@ struct SettingsView: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
+        .readingTextSize()
         .navigationTitle("Instellingen")
     }
 }
@@ -259,6 +265,7 @@ struct HiddenTopicsView: View {
                 }
             }
         }
+        .readingTextSize()
         .overlay {
             if app.hidden.items.isEmpty {
                 ContentUnavailableView("Geen verborgen threads", systemImage: "eye")

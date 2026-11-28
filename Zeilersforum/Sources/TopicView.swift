@@ -93,6 +93,7 @@ struct TopicView: View {
                         footer
                     }
                 }
+                .readingTextSize()
                 .readingColumn()
             }
             .onChange(of: scrollTarget) {

@@ -38,12 +38,14 @@ struct MessagesView: View {
             if loading && !items.isEmpty { HStack { Spacer(); ProgressView(); Spacer() } }
         }
         .listStyle(.plain)
+        .readingTextSize()
         .safeAreaInset(edge: .top) {
             Picker("Postvak", selection: $box) {
                 Text("Postvak in").tag(PmBox.inbox)
                 Text("Verzonden").tag(PmBox.outbox)
             }
             .pickerStyle(.segmented)
+            .readingColumn()
             .padding(.horizontal).padding(.vertical, 6)
             .background(.bar)
         }
@@ -139,6 +141,7 @@ struct PmView: View {
                     BlocksView(blocks: m.blocks) { gallery = Gallery(urls: [$0], index: 0) }
                 }
                 .padding()
+                .readingTextSize()
                 .readingColumn()
             }
         }

@@ -101,6 +101,7 @@ struct TopicListView: View {
             }
         }
         .listStyle(.plain)
+        .readingTextSize()
         .overlay(alignment: .bottom) {
             if let h = justHidden {
                 UndoBanner(text: "Thread verborgen") {
@@ -261,6 +262,7 @@ struct ForumIndexView: View {
                 }
             }
         }
+        .readingTextSize()
         .overlay {
             if sections.isEmpty {
                 if let error { ErrorView(message: error) { Task { await load() } } }
