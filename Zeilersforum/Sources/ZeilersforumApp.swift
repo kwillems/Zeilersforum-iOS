@@ -26,6 +26,8 @@ final class AppModel {
     private(set) var status = ForumStatus()
     /// Netwerk: wifi of niet (voor "foto's alleen via wifi").
     let network = NetworkWatcher()
+    /// Verborgen threads.
+    let hidden = HiddenTopics()
 
     init() {
         let client = client
@@ -46,6 +48,7 @@ enum Route: Hashable {
     case messages
     case pm(id: String, box: PmBox, partner: String)
     case settings
+    case hiddenTopics
 }
 
 struct RootView: View {
@@ -90,6 +93,7 @@ struct TabStack<Root: View>: View {
                     case .messages: MessagesView()
                     case .pm(let id, let box, let partner): PmView(id: id, box: box, partner: partner)
                     case .settings: SettingsView()
+                    case .hiddenTopics: HiddenTopicsView()
                     }
                 }
         }
@@ -120,6 +124,7 @@ extension EnvironmentValues {
 struct NavButton<Label: View>: View {
     let route: Route
     var before: () -> Void = {}
+    var chevron = true
     @ViewBuilder let label: () -> Label
     @Environment(\.navigate) private var navigate
 
@@ -131,9 +136,11 @@ struct NavButton<Label: View>: View {
             HStack(spacing: 8) {
                 label()
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+                if chevron {
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
             }
             .contentShape(Rectangle())
         }

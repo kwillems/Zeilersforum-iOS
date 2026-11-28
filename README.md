@@ -14,10 +14,11 @@ App voor [zeilersforum.nl](https://zeilersforum.nl) op iPhone en iPad. De Androi
 - Bijlagen: foto's (verkleind tot max. 1024 px), met "Invoegen" op de plek van de cursor, en bestanden van de typen die het forum toestaat (max. 6 per bericht)
 - Privéberichten: postvak in, verzonden, lezen, beantwoorden, nieuw bericht en verwijderen, met teller voor ongelezen berichten
 - Foto's in berichten: altijd laden, alleen via wifi, of pas na een tik
+- Threads verbergen: zet het aan onder Instellingen → Threads verbergen; dan staat er bij elke thread in Recent, de categorieën en Mijn een knop (doorgestreept oog, of naar links vegen) om die weg te halen, met "Ongedaan maken". Onder Instellingen zie je welke threads verborgen zijn en kun je ze weer tonen
 - Forumlinks in berichten openen in de app
 - iPad: de berichten blijven op een leesbare breedte
 
-Nog niet overgenomen van Android: threads verbergen, een keuze uit app-iconen en de keuze waar de opmaakbalk staat.
+Nog niet overgenomen van Android: een keuze uit app-iconen en de keuze waar de opmaakbalk staat.
 
 ## Bouwen
 Nodig: een Mac met **Xcode** (16 of nieuwer) en [XcodeGen](https://github.com/yonaskolb/XcodeGen).

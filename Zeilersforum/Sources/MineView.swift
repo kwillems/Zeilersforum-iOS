@@ -131,6 +131,8 @@ struct SettingsView: View {
     @AppStorage(Settings.imageModeKey) private var imageRaw = ImageMode.always.rawValue
     @AppStorage(Settings.resumeOldestKey) private var resumeOldest = true
     @AppStorage(Settings.resumeNewestKey) private var resumeNewest = false
+    @AppStorage(Settings.hideTopicsKey) private var hideTopics = false
+    @Environment(AppModel.self) private var app
 
     var body: some View {
         Form {
@@ -145,6 +147,18 @@ struct SettingsView: View {
             } footer: {
                 Text("Met 'verder waar je was' opent een onderwerp weer bij het bericht waar je was gebleven. Via ⋯ ga je naar het begin of het nieuwste.")
             }
+            Section {
+                Toggle("Threads kunnen verbergen", isOn: $hideTopics)
+                if !app.hidden.items.isEmpty {
+                    NavigationLink(value: Route.hiddenTopics) {
+                        LabeledContent("Verborgen threads", value: "\(app.hidden.items.count)")
+                    }
+                }
+            } header: {
+                Text("Threads verbergen")
+            } footer: {
+                Text("Met het doorgestreepte oog (of naar links vegen) haal je een thread weg uit Recent, de categorieën en Mijn. Uit: alles wordt weer getoond, maar de app onthoudt wat je verborg.")
+            }
             Section("Foto's in berichten") {
                 Picker("Laden", selection: $imageRaw) {
                     ForEach(ImageMode.allCases) { Text($0.label).tag($0.rawValue) }
@@ -158,5 +172,44 @@ struct SettingsView: View {
             }
         }
         .navigationTitle("Instellingen")
+    }
+}
+
+/// De verborgen threads, om ze weer te tonen.
+struct HiddenTopicsView: View {
+    @Environment(AppModel.self) private var app
+    @State private var confirmAll = false
+
+    var body: some View {
+        List {
+            ForEach(app.hidden.items) { h in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(h.title.isEmpty ? "Onderwerp \(h.id)" : h.title).lineLimit(2)
+                        Text("Verborgen \(h.time.formatted(.relative(presentation: .named)))")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Tonen") { withAnimation { app.hidden.show(h.id) } }
+                        .buttonStyle(.bordered)
+                }
+            }
+        }
+        .overlay {
+            if app.hidden.items.isEmpty {
+                ContentUnavailableView("Geen verborgen threads", systemImage: "eye")
+            }
+        }
+        .navigationTitle("Verborgen threads")
+        .toolbar {
+            if app.hidden.items.count > 1 {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Alles tonen") { confirmAll = true }
+                }
+            }
+        }
+        .confirmationDialog("Alle verborgen threads weer tonen?", isPresented: $confirmAll, titleVisibility: .visible) {
+            Button("Alles tonen") { withAnimation { app.hidden.showAll() } }
+        }
     }
 }

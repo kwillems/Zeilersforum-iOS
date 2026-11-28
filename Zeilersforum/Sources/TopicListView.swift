@@ -46,6 +46,16 @@ struct TopicListView: View {
     @State private var error: String?
     @State private var compose: ComposeKind?
     @State private var newTopicUrl: String?
+    @AppStorage(Settings.hideTopicsKey) private var hideEnabled = false
+    /// De laatst verborgen thread, voor "Ongedaan maken".
+    @State private var justHidden: TopicSummary?
+    @State private var undoTask: Task<Void, Never>?
+
+    /// De onderwerpen zonder de verborgen threads (als verbergen aan staat).
+    private var visibleTopics: [TopicSummary] {
+        guard hideEnabled, !app.hidden.ids.isEmpty else { return topics }
+        return topics.filter { !app.hidden.ids.contains($0.id) }
+    }
 
     var body: some View {
         List {
@@ -59,11 +69,31 @@ struct TopicListView: View {
                 }
             }
             Section {
-                ForEach(topics) { t in
-                    NavButton(route: Route.topic(url: openUrl(t), title: t.title), before: { prefetchTopic(t) }) {
-                        TopicRow(topic: t, showCategory: !isCategory)
+                ForEach(visibleTopics) { t in
+                    HStack(alignment: .center, spacing: 4) {
+                        NavButton(route: Route.topic(url: openUrl(t), title: t.title), before: { prefetchTopic(t) }, chevron: !hideEnabled) {
+                            TopicRow(topic: t, showCategory: !isCategory)
+                        }
+                        if hideEnabled {
+                            // Klein houden: de rij zelf blijft het tikdoel om het onderwerp te openen.
+                            Button { hide(t) } label: {
+                                Image(systemName: "eye.slash")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.tertiary)
+                                    .frame(width: 32, height: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Thread verbergen")
+                        }
                     }
-                    .onAppear { if t.id == topics.last?.id { Task { await loadMore() } } }
+                    .swipeActions(edge: .trailing) {
+                        if hideEnabled {
+                            Button { hide(t) } label: { Label("Verberg", systemImage: "eye.slash") }
+                                .tint(.gray)
+                        }
+                    }
+                    .onAppear { if t.id == visibleTopics.last?.id { Task { await loadMore() } } }
                 }
                 if loading && !topics.isEmpty {
                     HStack { Spacer(); ProgressView(); Spacer() }
@@ -71,6 +101,17 @@ struct TopicListView: View {
             }
         }
         .listStyle(.plain)
+        .overlay(alignment: .bottom) {
+            if let h = justHidden {
+                UndoBanner(text: "Thread verborgen") {
+                    app.hidden.show(h.id)
+                    justHidden = nil
+                }
+                .padding(.bottom, 12)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: justHidden?.id)
         .overlay {
             if topics.isEmpty {
                 if let error { ErrorView(message: error) { Task { await reload() } } }
@@ -94,6 +135,18 @@ struct TopicListView: View {
             ComposeView(kind: kind) { result in newTopicUrl = result }
         }
         .navigationDestination(item: $newTopicUrl) { u in TopicView(url: u, title: "") }
+    }
+
+    private func hide(_ t: TopicSummary) {
+        withAnimation { app.hidden.hide(t.id, title: t.title) }
+        justHidden = t
+        undoTask?.cancel()
+        undoTask = Task {
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            if !Task.isCancelled { justHidden = nil }
+        }
+        // Weinig over na verbergen: alvast de volgende pagina.
+        if visibleTopics.count < 15 { Task { await loadMore() } }
     }
 
     /// Een onderwerp met nieuwe berichten opent bij de laatste pagina; anders vanaf het begin.
@@ -275,4 +328,21 @@ func describe(_ error: Error) -> String {
         }
     }
     return error.localizedDescription
+}
+
+/// Melding onderaan met "Ongedaan maken".
+struct UndoBanner: View {
+    let text: String
+    let undo: () -> Void
+
+    var body: some View {
+        HStack(spacing: 16) {
+            Text(text).foregroundStyle(.white)
+            Button("Ongedaan maken", action: undo).fontWeight(.semibold).foregroundStyle(Color(red: 0.55, green: 0.75, blue: 1))
+        }
+        .font(.subheadline)
+        .padding(.horizontal, 18).padding(.vertical, 12)
+        .background(Color.black.opacity(0.85), in: Capsule())
+        .shadow(radius: 6, y: 2)
+    }
 }

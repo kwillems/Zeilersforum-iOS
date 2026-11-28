@@ -11,6 +11,8 @@ enum Settings {
     static let searchPeriodKey = "searchPeriod"
     static let resumeOldestKey = "resumeOldest"
     static let resumeNewestKey = "resumeNewest"
+    /// Knop bij elke thread in de lijsten om hem te verbergen; verborgen threads weglaten.
+    static let hideTopicsKey = "hideTopics"
 }
 
 /// Periode van "Recente discussies"; de waarde is wat de site in de keuzelijst gebruikt (sel=…).
@@ -85,5 +87,52 @@ enum ReadingPositions {
             oldest.prefix(all.count - maxEntries).forEach { all[$0.key] = nil }
         }
         UserDefaults.standard.set(all, forKey: key)
+    }
+}
+
+/// Threads die je hebt verborgen, alleen op dit toestel (zoals HiddenTopics.kt in de Android-app).
+/// Per onderwerp-id de titel (voor het overzicht bij Instellingen) en wanneer je het verborg.
+@MainActor @Observable
+final class HiddenTopics {
+    struct Item: Identifiable, Hashable {
+        let id: String
+        let title: String
+        let time: Date
+    }
+
+    private static let key = "hiddenTopics"
+    /// Nieuwste eerst.
+    private(set) var items: [Item] = []
+    private(set) var ids: Set<String> = []
+
+    init() { load() }
+
+    func hide(_ id: String, title: String) {
+        guard !id.isEmpty else { return }
+        var all = UserDefaults.standard.dictionary(forKey: Self.key) ?? [:]
+        all[id] = ["title": title, "time": Date().timeIntervalSince1970]
+        UserDefaults.standard.set(all, forKey: Self.key)
+        load()
+    }
+
+    func show(_ id: String) {
+        var all = UserDefaults.standard.dictionary(forKey: Self.key) ?? [:]
+        all[id] = nil
+        UserDefaults.standard.set(all, forKey: Self.key)
+        load()
+    }
+
+    func showAll() {
+        UserDefaults.standard.removeObject(forKey: Self.key)
+        load()
+    }
+
+    private func load() {
+        let all = UserDefaults.standard.dictionary(forKey: Self.key) ?? [:]
+        items = all.compactMap { id, value in
+            guard let d = value as? [String: Any], let t = d["time"] as? Double else { return nil }
+            return Item(id: id, title: d["title"] as? String ?? "", time: Date(timeIntervalSince1970: t))
+        }.sorted { $0.time > $1.time }
+        ids = Set(items.map(\.id))
     }
 }
