@@ -1,0 +1,590 @@
+import Foundation
+
+/// Een bijlage om te versturen. [key] koppelt een foto aan zijn [attachment:key] in de tekst;
+/// zonder key komt het bestand alleen als bijlage onder het bericht.
+public struct Upload: Sendable {
+    public var fileName: String
+    public var data: Data
+    public var mimeType: String
+    public var key: Int?
+    public init(fileName: String, data: Data, mimeType: String, key: Int?) {
+        self.fileName = fileName; self.data = data; self.mimeType = mimeType; self.key = key
+    }
+}
+
+/// Of je ingelogd bent, met welk account, en hoeveel ongelezen privéberichten er zijn.
+public struct ForumStatus: Sendable, Equatable {
+    public var loggedIn = false
+    public var username: String?
+    public var pmUnread: Int?
+    public var avatar: String?
+    public init(loggedIn: Bool = false, username: String? = nil, pmUnread: Int? = nil, avatar: String? = nil) {
+        self.loggedIn = loggedIn; self.username = username; self.pmUnread = pmUnread; self.avatar = avatar
+    }
+}
+
+/// Wat het forum na versturen teruggaf: de pagina van het onderwerp met je bericht erin.
+public struct Posted: Sendable {
+    public var topicBase: String
+    public var page: TopicPage
+    public var focusPost: String?
+}
+
+/// Alle communicatie met zeilersforum.nl. Overgenomen van ForumRepository.kt in de Android-app.
+public actor ForumClient {
+
+    public static let base = ForumParser.base
+    public static let recentUrl = "\(base)/index.php/forum-hoofdmenu-37/recente-onderwerpen"
+    public static let indexUrl = "\(base)/index.php/forum-125/index"
+    public static let searchUrlBase = "\(base)/index.php/forum-hoofdmenu-37/zoeken"
+    public static let myStartedUrl = "\(base)/index.php/forum-hoofdmenu-37/topics/user/mode-started"
+    public static let myPostedUrl = "\(base)/index.php/forum-hoofdmenu-37/topics/user/mode-posted"
+    public static let pmUrl = "\(base)/index.php/component/uddeim/"
+    /// Zelfde adres als de knop "Voorbeeld" op de site gebruikt.
+    public static let previewUrl = "\(base)/index.php/forum-hoofdmenu-37/topic/edit?format=raw"
+    public static let userAgent = "Mozilla/5.0 (iPhone; iOS) ZeilersforumApp/1"
+
+    /// Bestandstypen die het forum als bijlage accepteert.
+    public static let allowedExtensions = [
+        "jpg", "jpeg", "gif", "png", "eps", "zip", "txt", "doc", "gz", "tgz",
+        "docx", "pdf", "xlsx", "odt", "gpx", "ods",
+    ]
+    public static let maxAttachments = 6
+
+    private let session: URLSession
+    private let cookies: CookieKeeper
+    private let credentials: CredentialStore
+    private let cache: PageCache?
+    private let defaults: UserDefaults
+
+    public private(set) var status: ForumStatus
+    private var statusContinuations: [UUID: AsyncStream<ForumStatus>.Continuation] = [:]
+
+    public init(directory: URL? = nil, credentials: CredentialStore = CredentialStore(), defaults: UserDefaults = .standard) {
+        let dir = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Zeilersforum", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let storage = HTTPCookieStorage.shared
+        storage.cookieAcceptPolicy = .always
+        let config = URLSessionConfiguration.default
+        config.httpCookieStorage = storage
+        config.httpShouldSetCookies = true
+        config.timeoutIntervalForRequest = 60
+        config.httpAdditionalHeaders = ["User-Agent": Self.userAgent, "Accept-Language": "nl-NL,nl;q=0.9"]
+        session = URLSession(configuration: config)
+        cookies = CookieKeeper(storage: storage, directory: dir)
+        self.credentials = credentials
+        cache = PageCache(directory: dir)
+        self.defaults = defaults
+        status = ForumStatus(loggedIn: false, username: credentials.load()?.username,
+                             pmUnread: nil, avatar: defaults.string(forKey: "avatar"))
+    }
+
+    // MARK: - Status volgen
+
+    /// Stroom met de status; geeft meteen de huidige en daarna elke wijziging.
+    public func statusUpdates() -> AsyncStream<ForumStatus> {
+        let id = UUID()
+        return AsyncStream { cont in
+            cont.yield(status)
+            statusContinuations[id] = cont
+            cont.onTermination = { [weak self] _ in Task { await self?.removeContinuation(id) } }
+        }
+    }
+
+    private func removeContinuation(_ id: UUID) { statusContinuations[id] = nil }
+
+    private func update(_ change: (inout ForumStatus) -> Void) {
+        var s = status
+        change(&s)
+        guard s != status else { return }
+        status = s
+        if s.avatar != defaults.string(forKey: "avatar") { defaults.set(s.avatar, forKey: "avatar") }
+        statusContinuations.values.forEach { $0.yield(s) }
+    }
+
+    private func track(_ html: String) {
+        let doc = parseDoc(html)
+        let loggedIn = ForumParser.isLoggedIn(doc)
+        let unread = loggedIn ? (ForumParser.pmUnread(doc) ?? status.pmUnread) : nil
+        let avatar = loggedIn ? ForumParser.myAvatar(doc) : nil
+        update {
+            $0.loggedIn = loggedIn
+            $0.pmUnread = unread
+            if let avatar { $0.avatar = avatar }
+        }
+    }
+
+    /// Ongelezen-teller bijwerken nadat je de lijst met privéberichten hebt gezien.
+    public func setPmUnread(_ n: Int) { update { $0.pmUnread = n } }
+
+    public var hasCredentials: Bool { credentials.load() != nil }
+
+    // MARK: - HTTP
+
+    /// GET; bij een tijdelijke serverfout (5xx) wordt het na een korte pauze nog één keer geprobeerd.
+    private func get(_ url: String, headers: [String: String] = [:]) async throws -> String {
+        guard let u = URL(string: url) else { throw ForumError("Ongeldig adres") }
+        var req = URLRequest(url: u)
+        headers.forEach { req.setValue($1, forHTTPHeaderField: $0) }
+        for attempt in 0..<2 {
+            let (data, resp) = try await session.data(for: req)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            if (200..<300).contains(code) {
+                cookies.persist()
+                return decode(data)
+            }
+            if code < 500 || attempt == 1 { throw ForumError("Server gaf \(code)") }
+            try await Task.sleep(nanoseconds: 800_000_000)
+        }
+        throw ForumError("Onbereikbaar")
+    }
+
+    /// POST; geeft de HTML en de uiteindelijke URL (na doorverwijzingen) terug.
+    private func post(_ url: String, body: Data, contentType: String, headers: [String: String] = [:]) async throws -> (String, String) {
+        guard let u = URL(string: url) else { throw ForumError("Ongeldig adres") }
+        var req = URLRequest(url: u)
+        req.httpMethod = "POST"
+        req.httpBody = body
+        req.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        req.setValue(url, forHTTPHeaderField: "Referer")
+        headers.forEach { req.setValue($1, forHTTPHeaderField: $0) }
+        let (data, resp) = try await session.data(for: req)
+        let http = resp as? HTTPURLResponse
+        let code = http?.statusCode ?? 0
+        if !(200..<400).contains(code) { throw ForumError("Server gaf \(code)") }
+        cookies.persist()
+        return (decode(data), http?.url?.absoluteString ?? url)
+    }
+
+    private func decode(_ data: Data) -> String {
+        String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
+    }
+
+    private static func formEncode(_ fields: [(String, String)]) -> Data {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._*")
+        func enc(_ s: String) -> String {
+            (s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s).replacingOccurrences(of: "%20", with: "+")
+        }
+        return Data(fields.map { "\(enc($0.0))=\(enc($0.1))" }.joined(separator: "&").utf8)
+    }
+
+    private static func multipart(_ fields: [(String, String)], files: [(name: String, upload: Upload)]) -> (Data, String) {
+        let boundary = "zf-\(UUID().uuidString)"
+        var d = Data()
+        func line(_ s: String) { d.append(Data((s + "\r\n").utf8)) }
+        for (k, v) in fields {
+            line("--\(boundary)")
+            line("Content-Disposition: form-data; name=\"\(k)\"")
+            line("")
+            line(v)
+        }
+        for f in files {
+            let safe = f.upload.fileName.replacingOccurrences(of: "\"", with: "")
+            line("--\(boundary)")
+            line("Content-Disposition: form-data; name=\"\(f.name)\"; filename=\"\(safe)\"")
+            line("Content-Type: \(f.upload.mimeType)")
+            line("")
+            d.append(f.upload.data)
+            line("")
+        }
+        line("--\(boundary)--")
+        return (d, "multipart/form-data; boundary=\(boundary)")
+    }
+
+    // MARK: - Alleen het forumgedeelte
+
+    /// Zelfde adres, maar dan alleen het forumgedeelte (tmpl=component).
+    public static func componentUrl(_ url: String) -> String {
+        guard var c = URLComponents(string: url) else { return url }
+        c.fragment = nil
+        var items = (c.queryItems ?? []).filter { $0.name != "tmpl" }
+        items.append(URLQueryItem(name: "tmpl", value: "component"))
+        c.queryItems = items
+        return c.string ?? url
+    }
+
+    /// Een forumpagina (lijst, onderwerp, index, zoeken, formulier) als alleen het forumgedeelte.
+    /// Ingelogd bouwt Joomla dan niet de hele website eromheen op: ~0,4 s in plaats van ~0,9 s.
+    private func forumPage(_ url: String) async throws -> String {
+        ForumParser.withoutComponent(try await getAsMember(Self.componentUrl(url)))
+    }
+
+    /// GET als lid: is de sessie verlopen terwijl er inloggegevens zijn opgeslagen, dan eerst
+    /// opnieuw inloggen. Anders mist de pagina alles wat alleen voor leden is.
+    private func getAsMember(_ url: String) async throws -> String {
+        let html = try await get(url)
+        if ForumParser.isLoggedIn(html) || credentials.load() == nil { return html }
+        return try await tryAutoLogin() ? try await get(url) : html
+    }
+
+    /// Een pagina waarvoor je ingelogd moet zijn; logt zo nodig eerst automatisch in.
+    private func getLoggedIn(_ url: String) async throws -> String {
+        var html = try await get(url)
+        if !ForumParser.isLoggedIn(html) {
+            guard try await tryAutoLogin() else { throw NotLoggedInError() }
+            html = try await get(url)
+        }
+        track(html)
+        return html
+    }
+
+    // MARK: - Bewaarde pagina's
+
+    /// Per account apart, zodat je na uitloggen niet ziet wat alleen voor leden is.
+    private func cacheKey(_ url: String) -> String { (status.username ?? "-") + "|" + url.before("#") }
+    private func store(_ url: String, _ html: String) { cache?.put(cacheKey(url), html) }
+    private func cached(_ url: String) -> String? { cache?.get(cacheKey(url)) }
+    private func lastPageKey(_ url: String) -> String { ForumParser.baseTopicUrl(url) + "?laatste" }
+
+    // MARK: - Lezen
+
+    public static func recentUrl(sel: Int) -> String { sel == 0 ? recentUrl : "\(recentUrl)?sel=\(sel)" }
+
+    private static func listUrl(_ base: String, page: Int, perPage: Int) -> String {
+        page <= 1 ? base : base + (base.contains("?") ? "&" : "?") + "start=\((page - 1) * perPage)"
+    }
+
+    private var listPrefetch: [String: Task<TopicsPage, Error>] = [:]
+    private var topicPrefetch: [String: Task<TopicPage, Error>] = [:]
+    private var pmPrefetch: [String: Task<PmMessage, Error>] = [:]
+
+    /// Een lijst met onderwerpen: recent, een categorie of "mijn onderwerpen".
+    public func topicList(_ baseUrl: String, page: Int, perPage: Int = 40, needsLogin: Bool = false) async throws -> TopicsPage {
+        let url = Self.listUrl(baseUrl, page: page, perPage: perPage)
+        if !needsLogin, let t = listPrefetch.removeValue(forKey: url) { return try await t.value }
+        return try await fetchTopicList(url, needsLogin: needsLogin)
+    }
+
+    /// Begint alvast met de eerste pagina van een lijst (bij een tik op een categorie, of bij het opstarten).
+    public func prefetchTopicList(_ url: String) {
+        guard listPrefetch[url] == nil else { return }
+        listPrefetch[url] = Task { try await self.fetchTopicList(url, needsLogin: false) }
+    }
+
+    private func fetchTopicList(_ url: String, needsLogin: Bool) async throws -> TopicsPage {
+        let html = try await forumPage(url)
+        if needsLogin && !ForumParser.isLoggedIn(html) { throw NotLoggedInError() }
+        track(html)
+        store(url, html)
+        return ForumParser.parseTopics(html, url: url)
+    }
+
+    public func cachedTopicList(_ baseUrl: String, page: Int, perPage: Int = 40) -> TopicsPage? {
+        let url = Self.listUrl(baseUrl, page: page, perPage: perPage)
+        return cached(url).map { ForumParser.parseTopics($0, url: url) }
+    }
+
+    public func forumIndex() async throws -> [Section] {
+        let html = try await forumPage(Self.indexUrl)
+        track(html)
+        store(Self.indexUrl, html)
+        return ForumParser.parseIndex(html, url: Self.indexUrl)
+    }
+
+    public func cachedForumIndex() -> [Section]? {
+        cached(Self.indexUrl).map { ForumParser.parseIndex($0, url: Self.indexUrl) }.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// Zoekadres; [period] beperkt hoe ver terug (alles doorzoeken kost het forum ~20 s).
+    public static func searchUrl(query: String, titleOnly: Bool, user: String, page: Int, period: SearchPeriod) -> String {
+        var c = URLComponents(string: searchUrlBase)!
+        var q = [URLQueryItem(name: "query", value: query), URLQueryItem(name: "titleonly", value: titleOnly ? "1" : "0")]
+        if !user.trimmed.isEmpty { q.append(URLQueryItem(name: "searchuser", value: user)) }
+        q += [URLQueryItem(name: "searchdate", value: period.rawValue), URLQueryItem(name: "sortby", value: "lastpost"),
+              URLQueryItem(name: "order", value: "dec"), URLQueryItem(name: "limit", value: "25")]
+        if page > 1 { q.append(URLQueryItem(name: "start", value: String((page - 1) * 25))) }
+        c.queryItems = q
+        // "+" in de zoekterm moet gecodeerd worden, anders leest PHP het als spatie.
+        c.percentEncodedQuery = c.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        return c.string!
+    }
+
+    public func search(query: String, titleOnly: Bool, user: String = "", page: Int, period: SearchPeriod) async throws -> SearchPage {
+        let url = Self.searchUrl(query: query, titleOnly: titleOnly, user: user, page: page, period: period)
+        let html = try await forumPage(url)
+        return ForumParser.parseSearch(html, url: url)
+    }
+
+    // MARK: - Een onderwerp
+    // Vooraf ophalen alleen bij een echte tik: het forum markeert een geopend onderwerp als gelezen.
+
+    public func prefetchTopicPage(_ url: String) {
+        guard topicPrefetch[url] == nil else { return }
+        topicPrefetch[url] = Task { try await self.fetchTopicPage(url) }
+    }
+
+    /// Haalt een pagina van een onderwerp op (logt zo nodig eerst automatisch opnieuw in).
+    public func topicPage(_ url: String) async throws -> TopicPage {
+        if let t = topicPrefetch.removeValue(forKey: url) { return try await t.value }
+        return try await fetchTopicPage(url)
+    }
+
+    private func fetchTopicPage(_ url: String) async throws -> TopicPage {
+        let html = try await forumPage(url)
+        let page = try ForumParser.parseTopic(html, url: url)
+        track(html)
+        if !page.posts.isEmpty {
+            store(url, html)
+            if page.page >= page.totalPages { store(lastPageKey(url), html) }
+        }
+        return page
+    }
+
+    public func cachedTopicPage(_ url: String) -> TopicPage? {
+        cached(url).flatMap { try? ForumParser.parseTopic($0, url: url) }.flatMap { $0.posts.isEmpty ? nil : $0 }
+    }
+
+    /// Bewaarde laatste pagina van een onderwerp (voor nieuw → oud), of nil.
+    public func cachedLastTopicPage(_ baseUrl: String) -> TopicPage? {
+        cached(lastPageKey(baseUrl)).flatMap { try? ForumParser.parseTopic($0, url: baseUrl) }.flatMap { $0.posts.isEmpty ? nil : $0 }
+    }
+
+    // MARK: - Inloggen
+
+    private var loginTask: Task<Void, Error>?
+
+    /// Logt in; gooit een ForumError met de melding van de site als het mislukt.
+    public func login(username: String, password: String) async throws {
+        // Eén inlogpoging tegelijk.
+        while let t = loginTask { _ = try? await t.value; if loginTask == t { loginTask = nil } }
+        let task = Task { try await self.doLogin(username: username.trimmed, password: password) }
+        loginTask = task
+        defer { if loginTask == task { loginTask = nil } }
+        try await task.value
+    }
+
+    private func doLogin(username: String, password: String) async throws {
+        // Schone sessie, zodat altijd met het opgegeven account wordt ingelogd.
+        cookies.clear()
+        if username != status.username { cache?.clear() }
+        let home = try await get("\(Self.base)/")
+        guard let (action, hidden) = ForumParser.loginForm(home) else {
+            throw ForumError("Inlogformulier niet gevonden op de website")
+        }
+        let fields = hidden + [("username", username), ("passwd", password), ("remember", "yes"), ("Submit", "")]
+        let (result, _) = try await post(action, body: Self.formEncode(fields), contentType: "application/x-www-form-urlencoded")
+        var ok = ForumParser.isLoggedIn(result)
+        if !ok { ok = ForumParser.isLoggedIn(try await get("\(Self.base)/")) }
+        guard ok else {
+            update { $0.loggedIn = false }
+            throw ForumError(ForumParser.loginError(result) ?? "Inloggen mislukt")
+        }
+        credentials.save(.init(username: username, password: password))
+        let avatar = ForumParser.myAvatar(result)
+        update {
+            if $0.username != username { $0.avatar = nil }
+            $0.username = username
+            $0.loggedIn = true
+            if let avatar { $0.avatar = avatar }
+        }
+        if status.avatar == nil { await lookupAvatar(username) }
+    }
+
+    private var autoLoginTask: Task<Bool, Never>?
+    private var lastAutoLoginFailure: Date?
+
+    /// Opnieuw inloggen; laden er meerdere schermen tegelijk, dan logt er maar één in.
+    /// Na een mislukte poging (wachtwoord gewijzigd, geen verbinding) wordt het 2 minuten niet opnieuw geprobeerd.
+    private func tryAutoLogin() async throws -> Bool {
+        guard let c = credentials.load() else { return false }
+        if let t = autoLoginTask { return await t.value }
+        if let f = lastAutoLoginFailure, Date().timeIntervalSince(f) < 120 { return false }
+        let task = Task { () -> Bool in
+            do { try await self.login(username: c.username, password: c.password); return true } catch { return false }
+        }
+        autoLoginTask = task
+        let ok = await task.value
+        autoLoginTask = nil
+        lastAutoLoginFailure = ok ? nil : Date()
+        return ok
+    }
+
+    /// Reserve: avatar opzoeken via een bericht van jezelf in de zoekfunctie.
+    private func lookupAvatar(_ username: String) async {
+        var c = URLComponents(string: Self.searchUrlBase)!
+        c.queryItems = [("query", ""), ("searchuser", username), ("exactname", "1"), ("titleonly", "0"),
+                        ("searchdate", "all"), ("sortby", "lastpost"), ("order", "dec"), ("limit", "5")]
+            .map { URLQueryItem(name: $0.0, value: $0.1) }
+        guard let html = try? await get(c.string!), let a = ForumParser.avatarOf(html, username: username) else { return }
+        update { $0.avatar = a }
+    }
+
+    /// Zorgt dat de eigen avatar bekend is.
+    public func ensureAvatar() async {
+        if let user = status.username, status.avatar == nil, status.loggedIn { await lookupAvatar(user) }
+    }
+
+    public func logout() {
+        cookies.clear()
+        cache?.clear()
+        credentials.clear()
+        update { $0 = ForumStatus() }
+    }
+
+    // MARK: - Privéberichten (uddeIM)
+
+    public func pmList(_ box: PmBox, page: Int) async throws -> PmPage {
+        let task = box == .inbox ? "inbox" : "outbox"
+        let url = "\(Self.pmUrl)?task=\(task)" + (page > 1 ? "&limit=20&start=\((page - 1) * 20)" : "")
+        return try ForumParser.parsePmList(try await getLoggedIn(url), url: url)
+    }
+
+    private static func pmMessageUrl(_ id: String, _ box: PmBox) -> String {
+        "\(pmUrl)?task=\(box == .inbox ? "show" : "showout")&messageid=\(id)"
+    }
+
+    public func pmMessage(_ id: String, box: PmBox) async throws -> PmMessage {
+        let url = Self.pmMessageUrl(id, box)
+        if let t = pmPrefetch.removeValue(forKey: url) { return try await t.value }
+        return try await fetchPm(url)
+    }
+
+    /// Begint alvast met een privébericht (bij een tik in de lijst; openen markeert het als gelezen).
+    public func prefetchPm(_ id: String, box: PmBox) {
+        let url = Self.pmMessageUrl(id, box)
+        guard pmPrefetch[url] == nil else { return }
+        pmPrefetch[url] = Task { try await self.fetchPm(url) }
+    }
+
+    private func fetchPm(_ url: String) async throws -> PmMessage {
+        try ForumParser.parsePm(try await getLoggedIn(url), url: url)
+    }
+
+    public func pmNewForm() async throws -> PostForm {
+        let url = "\(Self.pmUrl)?task=new"
+        return try ForumParser.pmNewForm(try await getLoggedIn(url), url: url)
+    }
+
+    /// Verstuurt een privébericht. [toName] alleen bij een nieuw bericht (bij beantwoorden staat de ontvanger in het formulier).
+    public func pmSend(_ form: PostForm, text: String, toName: String?, copyToMe: Bool) async throws {
+        var fields = form.fields.filter { $0.0 != "to_name" || toName == nil }
+        if let toName { fields.append(("to_name", toName.trimmed)) }
+        fields.append(("pmessage", text))
+        if copyToMe { fields.append(("copytome", "1")) }
+        fields += [("addccinfo", "1"), ("reply", "Verstuur")]
+        let (body, type) = Self.multipart(fields, files: [])
+        let (html, _) = try await post(form.postUrl, body: body, contentType: type)
+        if let err = ForumParser.pmSendError(html, sentText: text) { throw ForumError(err) }
+        track(html)
+    }
+
+    public func pmDelete(_ id: String, box: PmBox) async throws {
+        let url = box == .inbox ? "\(Self.pmUrl)?task=delete&messageid=\(id)&ret=top"
+            : "\(Self.pmUrl)?task=deletefromoutbox&messageid=\(id)&limit=20&start=0"
+        _ = try await getLoggedIn(url)
+    }
+
+    // MARK: - Reageren, nieuw onderwerp, bewerken
+
+    /// Voorbeeld: het forum maakt de tekst op zoals hij geplaatst zou worden. Er wordt niets geplaatst.
+    /// Alleen voor leden; het antwoord is JSON met "preview" (HTML).
+    public func preview(_ message: String) async throws -> [Block] {
+        func ask() async throws -> String {
+            try await post(Self.previewUrl, body: Self.formEncode([("body", message)]),
+                           contentType: "application/x-www-form-urlencoded",
+                           headers: ["X-Requested-With": "XMLHttpRequest", "Accept": "application/json"]).0
+        }
+        // Verlopen sessie: het forum geeft dan een leeg antwoord ("[]"); eerst opnieuw inloggen.
+        var html = ForumParser.previewHtml(try await ask())
+        if html == nil, credentials.load() != nil, try await tryAutoLogin() { html = ForumParser.previewHtml(try await ask()) }
+        guard let html else { throw ForumError("Voorbeeld niet beschikbaar") }
+        return ForumParser.previewBlocks(html)
+    }
+
+    // Formulieren worden als alleen het forumgedeelte opgehaald; versturen gaat naar de gewone pagina,
+    // zodat de meldingen van de site ("Bericht succesvol …") gewoon werken.
+
+    public func replyForm(_ replyUrl: String, topicTitle: String) async throws -> PostForm {
+        try ForumParser.postForm(try await forumPage(replyUrl), url: replyUrl, fallbackSubject: topicTitle)
+    }
+
+    /// Plaatst een reactie. Foto's gaan mee als kattachment1, kattachment2, …
+    public func postReply(_ form: PostForm, message: String, uploads: [Upload]) async throws {
+        _ = try await submit(form, subject: form.subject, message: message, uploads: uploads)
+    }
+
+    /// Bewerkformulier van een eigen bericht (link "Bewerk"), met de huidige tekst.
+    public func editForm(_ editUrl: String) async throws -> PostForm {
+        try ForumParser.postForm(try await forumPage(editUrl), url: editUrl, fallbackSubject: "")
+    }
+
+    /// Slaat een bewerkt bericht op. Nieuwe bijlagen komen erbij; bestaande blijven staan,
+    /// behalve die in [removeAttachments] (hun vakje "behouden" wordt dan niet meegestuurd).
+    public func editPost(_ form: PostForm, subject: String, message: String, uploads: [Upload], removeAttachments: Set<String> = []) async throws {
+        let drop = Set(form.attachments.filter { removeAttachments.contains($0.id) }.map(\.keepField))
+        var kept = form
+        kept.fields = form.fields.filter { !drop.contains($0.0) }
+        let mesid = regex(#"/edit/(\d+)"#).group(1, in: form.postUrl)
+        _ = try await submit(kept, subject: subject.trimmed.isEmpty ? form.subject : subject, message: message,
+                             uploads: uploads, succeeded: ForumParser.editSucceeded, focusPost: mesid)
+    }
+
+    /// Verwijdert een eigen bericht via de link "Verwijder" (bevat het beveiligingstoken van de site).
+    public func deletePost(_ deleteUrl: String) async throws {
+        let html = try await getAsMember(deleteUrl)
+        guard ForumParser.isLoggedIn(html) else { throw NotLoggedInError() }
+        if let err = ForumParser.deleteError(html) { throw ForumError(err) }
+    }
+
+    /// Formulier voor een nieuw onderwerp, via de link "Nieuw onderwerp" van een categorie.
+    public func newTopicForm(_ createUrl: String) async throws -> PostForm {
+        let html = try await forumPage(createUrl)
+        guard ForumParser.isLoggedIn(html) else { throw NotLoggedInError() }
+        return try ForumParser.postForm(html, url: createUrl, fallbackSubject: "")
+    }
+
+    /// Start een nieuw onderwerp; geeft de URL van het nieuwe onderwerp terug (als bekend).
+    public func createTopic(_ form: PostForm, subject: String, message: String, uploads: [Upload]) async throws -> String? {
+        let finalUrl = try await submit(form, subject: subject.trimmed, message: message, uploads: uploads)
+        guard regex(#"/\d+-[^/]+"#).matches(finalUrl), !finalUrl.contains("/create") else { return nil }
+        return finalUrl
+    }
+
+    private func submit(_ form: PostForm, subject: String, message: String, uploads: [Upload],
+                        succeeded: (String) -> Bool = ForumParser.replySucceeded, focusPost: String? = nil) async throws -> String {
+        let text = Self.withAttachmentNumbers(message.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression), uploads)
+        var fields = form.fields.filter { $0.0 != "subject" && $0.0 != "message" }
+        fields += [("subject", subject), ("message", text)]
+        let files = uploads.enumerated().map { (name: "kattachment\($0.offset + 1)", upload: $0.element) }
+        let (body, type) = Self.multipart(fields, files: files)
+        let (result, finalUrl) = try await post(form.postUrl, body: body, contentType: type)
+        guard succeeded(result) else { throw ForumError(ForumParser.pageError(result) ?? "Bericht niet geplaatst") }
+        rememberPosted(result, finalUrl: finalUrl, focusPost: focusPost)
+        return finalUrl
+    }
+
+    private var posted: Posted?
+
+    /// Na versturen stuurt het forum je door naar het onderwerp en geeft die pagina meteen mee.
+    /// Die wordt bewaard, zodat het onderwerp hem kan tonen zonder opnieuw op te halen.
+    private func rememberPosted(_ html: String, finalUrl: String, focusPost: String?) {
+        guard let page = try? ForumParser.parseTopic(html, url: finalUrl), !page.posts.isEmpty else { return }
+        let anchor = finalUrl.after("#", fallback: "")
+        let focus = focusPost
+            ?? (page.posts.contains { $0.id == anchor } ? anchor : nil)
+            ?? page.posts.max { (Int($0.id) ?? 0) < (Int($1.id) ?? 0) }?.id
+        track(html)
+        store(finalUrl, html)
+        if page.page >= page.totalPages { store(lastPageKey(finalUrl), html) }
+        posted = Posted(topicBase: ForumParser.baseTopicUrl(finalUrl), page: page, focusPost: focus)
+    }
+
+    /// Het resultaat van het laatste versturen voor dit onderwerp, één keer; anders nil.
+    public func takePosted(_ topicUrl: String) -> Posted? {
+        guard let p = posted else { return nil }
+        posted = nil
+        return p.topicBase == ForumParser.baseTopicUrl(topicUrl) ? p : nil
+    }
+
+    /// In de tekst staan foto's als [attachment:key]; de site verwacht het nummer van de upload
+    /// (kattachment1, 2, …). Nummert om.
+    public static func withAttachmentNumbers(_ message: String, _ uploads: [Upload]) -> String {
+        var indexByKey: [Int: Int] = [:]
+        for (i, u) in uploads.enumerated() { if let k = u.key { indexByKey[k] = i + 1 } }
+        return regex(#"\[attachment:(\d+)\]"#).replace(in: message) { g in
+            Int(g[1]).flatMap { indexByKey[$0] }.map { "[attachment:\($0)]" } ?? g[0]
+        }
+    }
+}

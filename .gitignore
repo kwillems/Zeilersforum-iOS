@@ -1,0 +1,14 @@
+.DS_Store
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+build/
+
+# Opgeslagen forumpagina's voor de controles: inhoud van het forum, niet in versiebeheer
+ZeilersforumKit/Fixtures/
+ZeilersforumKit/Sources/AppCheck/
+
+# Het Xcode-project wordt gemaakt met `xcodegen` uit project.yml
+Zeilersforum.xcodeproj/

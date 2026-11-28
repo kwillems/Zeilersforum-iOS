@@ -1,0 +1,278 @@
+import SwiftUI
+import ZeilersforumKit
+
+/// Tabblad Recent: "Recente discussies" met een instelbare periode.
+struct RecentView: View {
+    @AppStorage(Settings.recentPeriodKey) private var periodRaw = RecentPeriod.sinceLastVisit.rawValue
+
+    private var period: RecentPeriod { RecentPeriod(rawValue: periodRaw) ?? .sinceLastVisit }
+
+    var body: some View {
+        TopicListView(url: ForumClient.recentUrl(sel: period.rawValue),
+                      title: "Recent",
+                      subtitle: period == .sinceLastVisit ? nil : period.label)
+            .id(period)
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Picker("Periode", selection: $periodRaw) {
+                            ForEach(RecentPeriod.allCases) { Text($0.label).tag($0.rawValue) }
+                        }
+                    } label: {
+                        Label("Periode", systemImage: "calendar")
+                    }
+                }
+            }
+    }
+}
+
+/// Een lijst met onderwerpen (recent, een categorie, mijn onderwerpen), met pagina's die
+/// vanzelf bijladen. Eerst de bewaarde versie, dan de nieuwe.
+struct TopicListView: View {
+    let url: String
+    let title: String
+    var subtitle: String? = nil
+    var isCategory = false
+    var needsLogin = false
+
+    @Environment(AppModel.self) private var app
+    @State private var topics: [TopicSummary] = []
+    @State private var subcategories: [ZeilersforumKit.Category] = []
+    @State private var page = 0
+    @State private var totalPages = 1
+    @State private var perPage = 40
+    @State private var createUrl: String?
+    @State private var loading = false
+    @State private var error: String?
+    @State private var compose: ComposeKind?
+    @State private var newTopicUrl: String?
+
+    var body: some View {
+        List {
+            if !subcategories.isEmpty {
+                Section("Subcategorieën") {
+                    ForEach(subcategories) { c in
+                        NavButton(route: Route.category(url: c.url, name: c.name), before: { prefetchList(c.url) }) {
+                            CategoryRow(category: c)
+                        }
+                    }
+                }
+            }
+            Section {
+                ForEach(topics) { t in
+                    NavButton(route: Route.topic(url: openUrl(t), title: t.title), before: { prefetchTopic(t) }) {
+                        TopicRow(topic: t, showCategory: !isCategory)
+                    }
+                    .onAppear { if t.id == topics.last?.id { Task { await loadMore() } } }
+                }
+                if loading && !topics.isEmpty {
+                    HStack { Spacer(); ProgressView(); Spacer() }
+                }
+            }
+        }
+        .listStyle(.plain)
+        .overlay {
+            if topics.isEmpty {
+                if let error { ErrorView(message: error) { Task { await reload() } } }
+                else if loading { ProgressView() }
+                else if page > 0 { ContentUnavailableView("Geen onderwerpen", systemImage: "tray") }
+            }
+        }
+        .navigationTitle(subtitle.map { "\(title) · \($0.lowercased())" } ?? title)
+        .refreshable { await reload() }
+        .task { if page == 0 { await firstLoad() } }
+        .toolbar {
+            if createUrl != nil && app.status.loggedIn {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { compose = .newTopic(createUrl: createUrl!, category: title) } label: {
+                        Label("Nieuw onderwerp", systemImage: "square.and.pencil")
+                    }
+                }
+            }
+        }
+        .sheet(item: $compose) { kind in
+            ComposeView(kind: kind) { result in newTopicUrl = result }
+        }
+        .navigationDestination(item: $newTopicUrl) { u in TopicView(url: u, title: "") }
+    }
+
+    /// Een onderwerp met nieuwe berichten opent bij de laatste pagina; anders vanaf het begin.
+    private func openUrl(_ t: TopicSummary) -> String { t.newCount > 0 ? t.lastPostUrl : t.url }
+
+    private func prefetchTopic(_ t: TopicSummary) {
+        let u = openUrl(t)
+        Task { await app.client.prefetchTopicPage(u) }
+    }
+
+    private func prefetchList(_ u: String) { Task { await app.client.prefetchTopicList(u) } }
+
+    private func apply(_ p: TopicsPage, replace: Bool) {
+        if replace { topics = p.topics } else {
+            let known = Set(topics.map(\.id))
+            topics += p.topics.filter { !known.contains($0.id) }
+        }
+        if replace || !p.subcategories.isEmpty { subcategories = p.subcategories }
+        page = p.page
+        totalPages = p.totalPages
+        perPage = p.perPage
+        if p.createUrl != nil || replace { createUrl = p.createUrl }
+    }
+
+    private func firstLoad() async {
+        if !needsLogin, let cached = await app.client.cachedTopicList(url, page: 1) { apply(cached, replace: true) }
+        await reload()
+    }
+
+    private func reload() async {
+        loading = true
+        defer { loading = false }
+        do {
+            apply(try await app.client.topicList(url, page: 1, perPage: perPage, needsLogin: needsLogin), replace: true)
+            error = nil
+        } catch {
+            if topics.isEmpty { self.error = describe(error) }
+        }
+    }
+
+    private func loadMore() async {
+        guard !loading, page < totalPages else { return }
+        loading = true
+        defer { loading = false }
+        if let p = try? await app.client.topicList(url, page: page + 1, perPage: perPage, needsLogin: needsLogin) {
+            apply(p, replace: false)
+        }
+    }
+}
+
+struct TopicRow: View {
+    let topic: TopicSummary
+    var showCategory = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(topic.title)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                    .lineLimit(3)
+                if topic.hasAttachment {
+                    Image(systemName: "paperclip").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                if topic.newCount > 0 {
+                    Text("\(topic.newCount) nieuw")
+                        .font(.caption.bold())
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Color.zfBlue, in: Capsule())
+                        .foregroundStyle(.white)
+                }
+            }
+            HStack(spacing: 4) {
+                if !topic.lastPostBy.isEmpty {
+                    Text(topic.lastPostBy).fontWeight(.medium)
+                    Text("·")
+                }
+                Text(topic.lastPostAgo.isEmpty ? topic.lastPostAt : topic.lastPostAgo)
+                Spacer(minLength: 8)
+                Label("\(topic.replies)", systemImage: "bubble.left").labelStyle(.titleAndIcon)
+            }
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            if showCategory && !topic.category.isEmpty {
+                Text(topic.category).font(.caption).foregroundStyle(Color.zfBlue)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+/// Tabblad Forum: de secties en categorieën.
+struct ForumIndexView: View {
+    @Environment(AppModel.self) private var app
+    @State private var sections: [ZeilersforumKit.Section] = []
+    @State private var error: String?
+    @State private var loading = false
+
+    var body: some View {
+        List {
+            ForEach(sections) { s in
+                SwiftUI.Section(s.name) {
+                    ForEach(s.categories) { c in
+                        NavButton(route: Route.category(url: c.url, name: c.name), before: {
+                            let u = c.url
+                            Task { await app.client.prefetchTopicList(u) }
+                        }) {
+                            CategoryRow(category: c)
+                        }
+                    }
+                }
+            }
+        }
+        .overlay {
+            if sections.isEmpty {
+                if let error { ErrorView(message: error) { Task { await load() } } }
+                else if loading { ProgressView() }
+            }
+        }
+        .navigationTitle("Forum")
+        .refreshable { await load() }
+        .task {
+            if sections.isEmpty, let c = await app.client.cachedForumIndex() { sections = c }
+            await load()
+        }
+    }
+
+    private func load() async {
+        loading = true
+        defer { loading = false }
+        do { sections = try await app.client.forumIndex(); error = nil }
+        catch { if sections.isEmpty { self.error = describe(error) } }
+    }
+}
+
+struct CategoryRow: View {
+    let category: ZeilersforumKit.Category
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(category.name).font(.headline)
+            if !category.description.isEmpty {
+                Text(category.description).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+            }
+            if !category.lastTopic.isEmpty {
+                Text("Laatst: \(category.lastTopic)" + (category.lastBy.isEmpty ? "" : " — \(category.lastBy)"))
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+/// Melding met een knop om het opnieuw te proberen.
+struct ErrorView: View {
+    let message: String
+    let retry: () -> Void
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("Niet gelukt", systemImage: "wifi.exclamationmark")
+        } description: {
+            Text(message)
+        } actions: {
+            Button("Opnieuw proberen", action: retry).buttonStyle(.borderedProminent)
+        }
+    }
+}
+
+/// Foutmelding in gewone woorden.
+func describe(_ error: Error) -> String {
+    if error is NotLoggedInError { return "Je bent niet ingelogd. Log in via het tabblad Mijn." }
+    if let e = error as? URLError {
+        switch e.code {
+        case .notConnectedToInternet, .networkConnectionLost: return "Geen internetverbinding."
+        case .timedOut: return "Het forum reageert niet (time-out)."
+        default: return "Het forum is niet bereikbaar."
+        }
+    }
+    return error.localizedDescription
+}

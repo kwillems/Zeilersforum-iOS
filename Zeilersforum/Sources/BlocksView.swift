@@ -1,0 +1,152 @@
+import SwiftUI
+import ZeilersforumKit
+
+/// Toont de inhoud van een bericht: tekst, foto's, citaten en video-links.
+struct BlocksView: View {
+    let blocks: [Block]
+    /// Tik op een foto: het adres van de grote versie (de link eromheen) of de foto zelf.
+    var onImage: (String) -> Void = { _ in }
+    var depth = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                switch block {
+                case .text(let html):
+                    Text(RichText.attributed(html))
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                case .image(let src, let link):
+                    PostImage(src: src) { onImage(bigImage(src: src, link: link)) }
+                case .quote(let inner):
+                    BlocksView(blocks: inner, onImage: onImage, depth: depth + 1)
+                        .font(.callout)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(alignment: .leading) {
+                            Rectangle().fill(Color.zfBlue.opacity(0.6)).frame(width: 3)
+                                .clipShape(RoundedRectangle(cornerRadius: 1.5))
+                        }
+                case .video(let url):
+                    if let u = URL(string: url) {
+                        Link(destination: u) {
+                            Label(u.host()?.contains("youtube") == true ? "Video op YouTube bekijken" : "Video bekijken",
+                                  systemImage: "play.rectangle.fill")
+                                .padding(.vertical, 8).padding(.horizontal, 12)
+                                .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Een foto met een link naar een plaatje eromheen: dan is de link de grote versie.
+    private func bigImage(src: String, link: String?) -> String {
+        guard let link else { return src }
+        let ext = (link.before("?") as NSString).pathExtension.lowercased()
+        return ["jpg", "jpeg", "png", "gif", "webp"].contains(ext) || link.contains("/attachments/") ? link : src
+    }
+}
+
+/// Een foto in een bericht. Laadt meteen, alleen via wifi, of pas na een tik (Instellingen).
+struct PostImage: View {
+    let src: String
+    var maxHeight: CGFloat = 420
+    let onTap: () -> Void
+
+    @Environment(AppModel.self) private var app
+    @AppStorage(Settings.imageModeKey) private var modeRaw = ImageMode.always.rawValue
+    @State private var revealed = false
+
+    private var autoLoad: Bool {
+        switch ImageMode(rawValue: modeRaw) ?? .always {
+        case .always: true
+        case .wifiOnly: app.network.onWifi
+        case .onTap: false
+        }
+    }
+
+    var body: some View {
+        if autoLoad || revealed {
+            AsyncImage(url: URL(string: src), transaction: Transaction(animation: .easeOut(duration: 0.15))) { phase in
+                switch phase {
+                case .success(let image):
+                    image.resizable().scaledToFit()
+                        .frame(maxHeight: maxHeight)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                        .contentShape(Rectangle())
+                        .onTapGesture(perform: onTap)
+                case .failure:
+                    Label("Foto niet geladen", systemImage: "photo.badge.exclamationmark")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .onTapGesture(perform: onTap)
+                default:
+                    RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.12))
+                        .frame(height: 180)
+                        .overlay(ProgressView())
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            Button { revealed = true } label: {
+                Label("Foto bekijken", systemImage: "photo")
+                    .padding(.vertical, 8).padding(.horizontal, 12)
+                    .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}
+
+/// Ronde avatar (of een poppetje als er geen is).
+struct Avatar: View {
+    let url: String?
+    var size: CGFloat = 40
+
+    var body: some View {
+        Group {
+            if let url, let u = URL(string: url) {
+                AsyncImage(url: u) { img in img.resizable().scaledToFill() } placeholder: { placeholder }
+            } else { placeholder }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+    }
+
+    private var placeholder: some View {
+        Image(systemName: "person.crop.circle.fill").resizable().foregroundStyle(.secondary.opacity(0.5))
+    }
+}
+
+/// Bijlagen onder een bericht: foto's als miniaturen, andere bestanden als links.
+struct AttachmentsView: View {
+    let attachments: [Attachment]
+    let onImage: (String) -> Void
+
+    var body: some View {
+        let images = attachments.filter(\.isImage)
+        let files = attachments.filter { !$0.isImage }
+        VStack(alignment: .leading, spacing: 8) {
+            if !images.isEmpty {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 6)], alignment: .leading, spacing: 6) {
+                    ForEach(images, id: \.url) { a in
+                        PostImage(src: a.thumb ?? a.url, maxHeight: 96) { onImage(a.url) }
+                            .frame(width: 96, height: 96)
+                            .clipped()
+                    }
+                }
+            }
+            ForEach(files, id: \.url) { a in
+                if let u = URL(string: a.url) {
+                    Link(destination: u) {
+                        Label(a.name.isEmpty ? u.lastPathComponent : a.name, systemImage: "doc")
+                            .font(.subheadline)
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,247 @@
+import Foundation
+import SwiftSoup
+import ZeilersforumKit
+
+// Controleert de parser. Zonder Xcode te gebruiken: `swift run zfcheck` (in de map ZeilersforumKit).
+//  - Opgeslagen pagina's staan in Fixtures/ (niet in git: het is inhoud van het forum). Ontbreekt er
+//    een, dan wordt die controle overgeslagen. Opnieuw ophalen: `swift run zfcheck --fetch`.
+//  - `--live` haalt de pagina's als gast van de echte site en controleert die.
+
+var failures = 0
+var passed = 0
+var skipped = 0
+
+func check(_ ok: Bool, _ what: String, file: String = #file, line: Int = #line) {
+    if ok { passed += 1 } else { failures += 1; print("  ✗ \(what)  (regel \(line))") }
+}
+
+let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Fixtures")
+
+let args = CommandLine.arguments
+let live = args.contains("--live")
+let fetch = args.contains("--fetch")
+
+let topicUrl = "https://zeilersforum.nl/index.php/forum-hoofdmenu-37/82-algemene-vragen-techniek-onderhoud/611296-winterklaar-maken?start=125"
+let categoryUrl = "https://zeilersforum.nl/index.php/forum-125/fotoboek"
+let searchUrl = ForumClient.searchUrl(query: "fok", titleOnly: false, user: "", page: 1, period: .year)
+
+let pages: [(String, String)] = [
+    ("recent.html", ForumClient.componentUrl(ForumClient.recentUrl)),
+    ("index.html", ForumClient.componentUrl(ForumClient.indexUrl)),
+    ("category.html", ForumClient.componentUrl(categoryUrl)),
+    ("topic.html", ForumClient.componentUrl(topicUrl)),
+    ("search.html", ForumClient.componentUrl(searchUrl)),
+    ("home.html", "https://zeilersforum.nl/"),
+]
+
+func download(_ url: String) -> String? {
+    var req = URLRequest(url: URL(string: url)!)
+    req.setValue(ForumClient.userAgent, forHTTPHeaderField: "User-Agent")
+    let sem = DispatchSemaphore(value: 0)
+    var out: String?
+    URLSession.shared.dataTask(with: req) { d, _, _ in out = d.flatMap { String(data: $0, encoding: .utf8) }; sem.signal() }.resume()
+    sem.wait()
+    return out.map(ForumParser.withoutComponent)
+}
+
+var liveCache: [String: String] = [:]
+if live || fetch {
+    for (name, url) in pages {
+        guard let html = download(url) else { print("  ophalen mislukt: \(url)"); continue }
+        liveCache[name] = html
+        if fetch {
+            try? FileManager.default.createDirectory(at: fixtures, withIntermediateDirectories: true)
+            try? html.write(to: fixtures.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+    }
+    if fetch { print("Opgeslagen in \(fixtures.path)") }
+}
+
+func page(_ name: String) -> String? {
+    if let h = liveCache[name] { return h }
+    if let h = try? String(contentsOf: fixtures.appendingPathComponent(name), encoding: .utf8) {
+        return ForumParser.withoutComponent(h)
+    }
+    return nil
+}
+
+func section(_ title: String, _ needs: String? = nil, _ body: (String) throws -> Void) {
+    print("• \(title)")
+    if let needs {
+        guard let html = page(needs) else { skipped += 1; print("  (overgeslagen: \(needs) ontbreekt)"); return }
+        do { try body(html) } catch { failures += 1; print("  ✗ fout: \(error)") }
+    } else {
+        do { try body("") } catch { failures += 1; print("  ✗ fout: \(error)") }
+    }
+}
+
+// MARK: - Opgeslagen / echte pagina's
+
+section("Recente discussies", "recent.html") { html in
+    let p = ForumParser.parseTopics(html, url: ForumClient.recentUrl)
+    check(p.topics.count == 40, "40 onderwerpen (kreeg \(p.topics.count))")
+    check(p.perPage == 40, "40 per pagina")
+    check(p.totalPages >= 2, "meerdere pagina's")
+    if let t = p.topics.first {
+        check(!t.title.isEmpty && t.url.hasPrefix("https://zeilersforum.nl/"), "titel en adres")
+        check(!t.author.isEmpty && !t.lastPostBy.isEmpty, "auteur en laatste schrijver")
+        check(!t.url.contains("tmpl=component"), "geen tmpl=component in links")
+        print("  eerste: \(t.title) — \(t.lastPostBy), \(t.lastPostAt) (\(t.replies) reacties)")
+    } else { check(false, "geen onderwerpen") }
+    check(!p.loggedIn, "als gast niet ingelogd")
+}
+
+section("Forumindex", "index.html") { html in
+    let s = ForumParser.parseIndex(html, url: ForumClient.indexUrl)
+    check(!s.isEmpty, "secties gevonden")
+    check(s.allSatisfy { !$0.categories.isEmpty }, "elke sectie heeft categorieën")
+    print("  \(s.count) secties, \(s.flatMap(\.categories).count) categorieën; eerste: \(s.first?.name ?? "-")")
+}
+
+section("Categorie", "category.html") { html in
+    let p = ForumParser.parseTopics(html, url: categoryUrl)
+    check(!p.topics.isEmpty, "onderwerpen")
+    check(!p.title.isEmpty, "titel (\(p.title))")
+    check(p.createUrl == nil, "als gast geen Nieuw onderwerp")
+}
+
+section("Onderwerp", "topic.html") { html in
+    let p = try ForumParser.parseTopic(html, url: topicUrl)
+    check(!p.posts.isEmpty, "berichten")
+    check(p.page == 6, "pagina 6 (kreeg \(p.page))")
+    check(p.perPage == 25, "25 per pagina")
+    check(p.posts.allSatisfy { !$0.author.isEmpty && !$0.id.isEmpty }, "auteur en nummer bij elk bericht")
+    check(p.posts.contains { $0.blocks.contains { if case .quote = $0 { return true } else { return false } } }, "citaten")
+    check(p.readers == nil, "als gast geen 'Wie leest er mee?'")
+    check(p.forumName == "Algemene vragen techniek & onderhoud", "forum uit kruimelpad (\(p.forumName))")
+    check(p.replyUrl == nil, "als gast geen Reageer")
+    print("  \(p.title): \(p.posts.count) berichten, pagina \(p.page)/\(p.totalPages)")
+}
+
+section("Zoeken", "search.html") { html in
+    let p = ForumParser.parseSearch(html, url: ForumClient.searchUrlBase)
+    check(p.results.count == 25, "25 resultaten (kreeg \(p.results.count))")
+    check(p.total >= 25, "totaal (\(p.total))")
+    check(p.results.allSatisfy { !$0.title.isEmpty && !$0.url.isEmpty }, "titel en adres")
+}
+
+section("Inlogformulier", "home.html") { html in
+    let f = ForumParser.loginForm(html)
+    check(f != nil, "inlogformulier gevonden")
+    check(f?.action.hasPrefix("https://zeilersforum.nl/") == true, "actie (\(f?.action ?? "-"))")
+    check(!(f?.fields.isEmpty ?? true), "verborgen velden")
+    check(!ForumParser.isLoggedIn(html), "niet ingelogd")
+}
+
+// MARK: - Zonder opgeslagen pagina's
+
+section("Nieuw-teller in titel") { _ in
+    let html = """
+    <table id="kflattable"><tr>
+    <td><a class="ktopic-title km" href="/index.php/forum-hoofdmenu-37/82-x/611296-winterklaar-maken">winterklaar maken<sup class="knewchar">(2 Nieuw)</sup></a></td>
+    </tr><tr><td><a class="ktopic-title km" href="/index.php/forum-hoofdmenu-37/82-x/611297-ander">Ander onderwerp</a></td></tr></table>
+    """
+    let t = ForumParser.parseTopics(html, url: "https://zeilersforum.nl/").topics
+    check(t.count == 2, "twee onderwerpen")
+    check(t.first?.title == "winterklaar maken", "titel zonder teller (\(t.first?.title ?? "-"))")
+    check(t.first?.newCount == 2, "teller 2")
+    check(t.last?.newCount == 0, "geen teller")
+    check(t.first?.id == "611296", "nummer")
+}
+
+section("tmpl=component uit links") { _ in
+    let html = #"<a href="/x?tmpl=component&amp;start=25">2</a><a href="/y?tmpl=component">y</a><a href="/z?a=1&tmpl=component">z</a>"#
+    let out = ForumParser.withoutComponent(html)
+    check(out == #"<a href="/x?start=25">2</a><a href="/y">y</a><a href="/z?a=1">z</a>"#, "opgeschoond: \(out)")
+    check(ForumClient.componentUrl("https://zeilersforum.nl/a/b?start=25#9") == "https://zeilersforum.nl/a/b?start=25&tmpl=component",
+          "componentUrl: \(ForumClient.componentUrl("https://zeilersforum.nl/a/b?start=25#9"))")
+}
+
+section("Blokken: tekst, smiley, citaat, foto, video") { _ in
+    let html = """
+    <div class="kmsgtext">Hallo <img class="bbcode_smiley" src="/media/kunena/emoticons/smile.png"> daar<br>
+    <div class="kmsgtext-quote">geciteerd</div>
+    <a href="https://zeilersforum.nl/groot.jpg"><img src="http://zeilersforum.nl/klein.jpg"></a>
+    <iframe src="https://www.youtube-nocookie.com/embed/abc_123"></iframe><b>vet</b></div>
+    """
+    let root = parseDoc(html).one("div.kmsgtext")!
+    let b = ForumParser.contentBlocks(root)
+    check(b.count == 5, "5 blokken (kreeg \(b.count): \(b))")
+    guard b.count == 5 else { return }
+    if case .text(let t) = b[0] { check(t.contains("🙂") && t.contains("Hallo"), "tekst met smiley: \(t)") } else { check(false, "eerste blok is tekst") }
+    check(b[1] == .quote([.text("geciteerd")]), "citaat: \(b[1])")
+    check(b[2] == .image(src: "https://zeilersforum.nl/klein.jpg", link: "https://zeilersforum.nl/groot.jpg"), "foto: \(b[2])")
+    check(b[3] == .video("https://www.youtube.com/watch?v=abc_123"), "video: \(b[3])")
+    check(b[4] == .text("<b>vet</b>"), "vet: \(b[4])")
+    let plain = ForumParser.plainText(root)
+    check(plain.hasPrefix("Hallo 🙂 daar"), "platte tekst: \(plain)")
+    check(!plain.contains("geciteerd"), "citaat niet in platte tekst")
+}
+
+section("Opgemaakte tekst") { _ in
+    let a = RichText.attributed(#"<br>Hallo <b>vet</b> en <a href="/index.php/x">link</a><br><br><br><br><ul><li>een</li><li>twee</li></ul><span style="color: #ff0000">rood</span>"#)
+    let s = String(a.characters)
+    check(s == "Hallo vet en link\n\n• een\n• twee\nrood", "tekst: \(s.debugDescription)")
+    check(a.runs.contains { $0.link?.absoluteString == "https://zeilersforum.nl/index.php/x" }, "link absoluut")
+    check(a.runs.contains { $0.inlinePresentationIntent == .stronglyEmphasized }, "vet")
+    check(a.runs.contains { $0.foregroundColor != nil }, "kleur")
+}
+
+section("Opgemaakte tekst in echt onderwerp", "topic.html") { html in
+    let p = try ForumParser.parseTopic(html, url: topicUrl)
+    var n = 0
+    func count(_ blocks: [Block]) {
+        for b in blocks {
+            switch b {
+            case .text(let h): if !RichText.plain(h).isEmpty { n += 1 }
+            case .quote(let q): count(q)
+            default: break
+            }
+        }
+    }
+    p.posts.forEach { count($0.blocks) }
+    check(n >= p.posts.count, "tekst in elk bericht (\(n) blokken)")
+}
+
+section("Opmaakknoppen (BBCode)") { _ in
+    let sel = EditorText("ab cd", selection: NSRange(location: 3, length: 2))
+    check(BBCode.bold(sel) == EditorText("ab [b]cd[/b]", selection: NSRange(location: 6, length: 2)), "vet om selectie")
+    check(BBCode.italic(EditorText("x")) == EditorText("x[i][/i]", selection: NSRange(location: 4, length: 0)), "cursor tussen codes")
+    check(BBCode.smiley(EditorText("hoi"), ":)").text == "hoi :) ", "smiley met spaties")
+    check(BBCode.smiley(EditorText("hoi "), ":)").text == "hoi :) ", "geen dubbele spatie")
+    let l = BBCode.list(EditorText("a\nb", selection: NSRange(location: 0, length: 3)), ordered: false)
+    check(l.text == "[ul]\n  [li]a[/li]\n  [li]b[/li]\n[/ul]", "lijst: \(l.text.debugDescription)")
+    let empty = BBCode.list(EditorText("x"), ordered: true)
+    check(empty.text == "x\n[ol]\n  [li][/li]\n[/ol]" && empty.selection.location == 13, "lege lijst: \(empty)")
+    check(BBCode.link(EditorText(""), url: "www.zeilersforum.nl", label: "forum").text == "[url=https://www.zeilersforum.nl]forum[/url]", "link")
+    check(BBCode.removePhoto("a [attachment:3]x.jpg[/attachment]\nb", key: 3) == "a b", "foto weghalen")
+    check(BBCode.smiley(EditorText("😀"), ":)").text == "😀 :) ", "emoji (UTF-16)")
+}
+
+section("Bijlagen omnummeren") { _ in
+    let uploads = [
+        Upload(fileName: "a.jpg", data: Data(), mimeType: "image/jpeg", key: 7),
+        Upload(fileName: "b.pdf", data: Data(), mimeType: "application/pdf", key: nil),
+        Upload(fileName: "c.jpg", data: Data(), mimeType: "image/jpeg", key: 5),
+    ]
+    let text = "x [attachment:5]c.jpg[/attachment] y [attachment:7]a.jpg[/attachment] [attachment:9]z[/attachment]"
+    let out = ForumClient.withAttachmentNumbers(text, uploads)
+    check(out == "x [attachment:3]c.jpg[/attachment] y [attachment:1]a.jpg[/attachment] [attachment:9]z[/attachment]", out)
+}
+
+section("Voorbeeld (JSON)") { _ in
+    check(ForumParser.previewHtml(#"{"preview":"<b>hoi</b>"}"#) == "<b>hoi</b>", "preview gelezen")
+    check(ForumParser.previewHtml("[]") == nil, "leeg antwoord = niet ingelogd")
+}
+
+section("Adressen") { _ in
+    check(ForumParser.isTopicUrl("http://www.zeilersforum.nl/index.php/forum-hoofdmenu-37/82-algemene/611296-winterklaar-maken?start=25#123"), "onderwerp herkend")
+    check(!ForumParser.isTopicUrl(categoryUrl), "categorie is geen onderwerp")
+    check(ForumParser.baseTopicUrl("https://z.nl/a/1-b?start=25#9") == "https://z.nl/a/1-b", "basisadres")
+    check(searchUrl.contains("searchdate=365") && searchUrl.contains("query=fok"), "zoekadres: \(searchUrl)")
+    check(ForumClient.searchUrl(query: "c++", titleOnly: true, user: "", page: 2, period: .all).contains("query=c%2B%2B"), "plus gecodeerd")
+}
+
+print("\n\(passed) goed, \(failures) fout, \(skipped) overgeslagen")
+exit(failures == 0 ? 0 : 1)

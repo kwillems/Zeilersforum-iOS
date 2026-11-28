@@ -1,0 +1,162 @@
+import SwiftUI
+import ZeilersforumKit
+
+/// Tabblad Mijn: inloggen, je onderwerpen, privéberichten en instellingen.
+struct MineView: View {
+    @Environment(AppModel.self) private var app
+    @State private var showLogin = false
+    @State private var confirmLogout = false
+
+    var body: some View {
+        List {
+            if app.status.loggedIn, let user = app.status.username {
+                Section {
+                    HStack(spacing: 12) {
+                        Avatar(url: app.status.avatar, size: 52)
+                        VStack(alignment: .leading) {
+                            Text(user).font(.title3.weight(.semibold))
+                            Text("Ingelogd").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                Section("Onderwerpen") {
+                    NavigationLink(value: Route.topicList(url: ForumClient.myPostedUrl, title: "Meegedaan", needsLogin: true)) {
+                        Label("Meegedaan", systemImage: "bubble.left.and.bubble.right")
+                    }
+                    NavigationLink(value: Route.topicList(url: ForumClient.myStartedUrl, title: "Zelf gestart", needsLogin: true)) {
+                        Label("Zelf gestart", systemImage: "flag")
+                    }
+                }
+                Section {
+                    NavigationLink(value: Route.messages) {
+                        Label("Privéberichten", systemImage: "envelope")
+                            .badge(app.status.pmUnread ?? 0)
+                    }
+                }
+            } else {
+                Section {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Niet ingelogd").font(.headline)
+                        Text("Log in om te reageren, onderwerpen te starten, privéberichten te lezen en het Clubhuis te zien.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                        Button("Inloggen") { showLogin = true }.buttonStyle(.borderedProminent).padding(.top, 4)
+                    }
+                    .padding(.vertical, 6)
+                }
+            }
+            Section {
+                NavigationLink(value: Route.settings) { Label("Instellingen", systemImage: "gearshape") }
+                if app.status.username != nil {
+                    Button("Uitloggen", role: .destructive) { confirmLogout = true }
+                }
+            }
+        }
+        .navigationTitle("Mijn")
+        .sheet(isPresented: $showLogin) { LoginView() }
+        .confirmationDialog("Uitloggen?", isPresented: $confirmLogout, titleVisibility: .visible) {
+            Button("Uitloggen", role: .destructive) { Task { await app.client.logout() } }
+        } message: { Text("Je gebruikersnaam en wachtwoord worden van dit toestel gewist.") }
+        .task { await app.client.ensureAvatar() }
+    }
+}
+
+struct LoginView: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var username = ""
+    @State private var password = ""
+    @State private var busy = false
+    @State private var error: String?
+    @FocusState private var focus: Field?
+
+    enum Field { case user, password }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Gebruikersnaam", text: $username)
+                        .plainInput()
+                        .textContentType(.username)
+                        .focused($focus, equals: .user)
+                        .submitLabel(.next)
+                        .onSubmit { focus = .password }
+                    SecureField("Wachtwoord", text: $password)
+                        .textContentType(.password)
+                        .focused($focus, equals: .password)
+                        .submitLabel(.go)
+                        .onSubmit { Task { await login() } }
+                } footer: {
+                    Text("Je gegevens worden alleen op dit toestel bewaard (in de sleutelhanger), zodat de app automatisch opnieuw kan inloggen.")
+                }
+                if let error {
+                    Section { Text(error).foregroundStyle(.red) }
+                }
+                Section {
+                    Link("Nog geen account? Registreer op zeilersforum.nl",
+                         destination: URL(string: "https://zeilersforum.nl/index.php/cb-registration")!)
+                        .font(.footnote)
+                }
+            }
+            .navigationTitle("Inloggen")
+            .inlineTitle()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Annuleer") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    if busy { ProgressView() } else {
+                        Button("Log in") { Task { await login() } }
+                            .disabled(username.trimmed.isEmpty || password.isEmpty)
+                    }
+                }
+            }
+            .onAppear { focus = .user }
+        }
+    }
+
+    private func login() async {
+        guard !username.trimmed.isEmpty, !password.isEmpty else { return }
+        busy = true
+        error = nil
+        defer { busy = false }
+        do {
+            try await app.client.login(username: username, password: password)
+            dismiss()
+        } catch { self.error = describe(error) }
+    }
+}
+
+struct SettingsView: View {
+    @AppStorage(Settings.postOrderKey) private var orderRaw = PostOrder.oldestFirst.rawValue
+    @AppStorage(Settings.imageModeKey) private var imageRaw = ImageMode.always.rawValue
+    @AppStorage(Settings.resumeOldestKey) private var resumeOldest = true
+    @AppStorage(Settings.resumeNewestKey) private var resumeNewest = false
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Volgorde", selection: $orderRaw) {
+                    ForEach(PostOrder.allCases) { Text($0.label).tag($0.rawValue) }
+                }
+                Toggle("Verder waar je was (oud → nieuw)", isOn: $resumeOldest)
+                Toggle("Verder waar je was (nieuw → oud)", isOn: $resumeNewest)
+            } header: {
+                Text("Berichten sorteren")
+            } footer: {
+                Text("Met 'verder waar je was' opent een onderwerp weer bij het bericht waar je was gebleven. Via ⋯ ga je naar het begin of het nieuwste.")
+            }
+            Section("Foto's in berichten") {
+                Picker("Laden", selection: $imageRaw) {
+                    ForEach(ImageMode.allCases) { Text($0.label).tag($0.rawValue) }
+                }
+            }
+            Section("Over") {
+                LabeledContent("Versie", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–")
+                Link("zeilersforum.nl", destination: URL(string: "https://zeilersforum.nl")!)
+                Text("Deze app is vrije software onder de Mozilla Public License 2.0 (MPL-2.0). De naam Zeilersforum, het logo en de inhoud van het forum zijn van het forum.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .navigationTitle("Instellingen")
+    }
+}

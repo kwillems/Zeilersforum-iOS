@@ -1,0 +1,89 @@
+import Foundation
+import Network
+import Observation
+import ZeilersforumKit
+
+/// Sleutels en keuzes van de instellingen (bewaard met @AppStorage / UserDefaults).
+enum Settings {
+    static let postOrderKey = "postOrder"
+    static let imageModeKey = "imageMode"
+    static let recentPeriodKey = "recentPeriod"
+    static let searchPeriodKey = "searchPeriod"
+    static let resumeOldestKey = "resumeOldest"
+    static let resumeNewestKey = "resumeNewest"
+}
+
+/// Periode van "Recente discussies"; de waarde is wat de site in de keuzelijst gebruikt (sel=…).
+enum RecentPeriod: Int, CaseIterable, Identifiable {
+    case sinceLastVisit = 0, hours4 = 4, hours8 = 8, hours12 = 12, hours24 = 24, hours48 = 48
+    case week = 168, month = 720, year = 8760, all = -1
+    var id: Int { rawValue }
+    var label: String {
+        switch self {
+        case .sinceLastVisit: "Sinds laatste bezoek"
+        case .hours4: "4 uur"
+        case .hours8: "8 uur"
+        case .hours12: "12 uur"
+        case .hours24: "24 uur"
+        case .hours48: "48 uur"
+        case .week: "Week"
+        case .month: "Maand"
+        case .year: "Jaar"
+        case .all: "Alle"
+        }
+    }
+}
+
+/// Wanneer foto's in berichten automatisch worden geladen.
+enum ImageMode: String, CaseIterable, Identifiable {
+    case always, wifiOnly, onTap
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .always: "Altijd"
+        case .wifiOnly: "Alleen via wifi"
+        case .onTap: "Pas na een tik"
+        }
+    }
+}
+
+extension PostOrder {
+    var label: String { self == .oldestFirst ? "Oud → nieuw" : "Nieuw → oud" }
+}
+
+/// Houdt bij of er via wifi (of een ander niet-duur netwerk) verbinding is.
+@MainActor @Observable
+final class NetworkWatcher {
+    private(set) var onWifi = true
+    private let monitor = NWPathMonitor()
+
+    init() {
+        monitor.pathUpdateHandler = { [weak self] path in
+            let wifi = path.status == .satisfied && !path.isExpensive
+            Task { @MainActor in self?.onWifi = wifi }
+        }
+        monitor.start(queue: DispatchQueue(label: "netwerk"))
+    }
+}
+
+/// Waar je in een onderwerp was gebleven (bericht-id per onderwerp), om daar weer te openen.
+enum ReadingPositions {
+    private static let key = "readingPositions"
+    private static let maxEntries = 500
+
+    static func get(_ topicUrl: String) -> (post: String, page: Int)? {
+        guard let d = UserDefaults.standard.dictionary(forKey: key)?[ForumParser.topicId(topicUrl)] as? [String: Any],
+              let post = d["post"] as? String, let page = d["page"] as? Int else { return nil }
+        return (post, page)
+    }
+
+    static func set(_ topicUrl: String, post: String, page: Int) {
+        var all = UserDefaults.standard.dictionary(forKey: key) ?? [:]
+        all[ForumParser.topicId(topicUrl)] = ["post": post, "page": page, "t": Date().timeIntervalSince1970]
+        if all.count > maxEntries {
+            let oldest = all.sorted { (($0.value as? [String: Any])?["t"] as? Double ?? 0) < (($1.value as? [String: Any])?["t"] as? Double ?? 0) }
+            oldest.prefix(all.count - maxEntries).forEach { all[$0.key] = nil }
+        }
+        UserDefaults.standard.set(all, forKey: key)
+    }
+}

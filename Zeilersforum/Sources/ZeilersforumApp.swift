@@ -1,0 +1,142 @@
+import SwiftUI
+import ZeilersforumKit
+
+@main
+struct ZeilersforumApp: App {
+    @State private var app = AppModel()
+
+    init() {
+        // Ruime cache voor foto's en avatars (AsyncImage gebruikt URLSession.shared).
+        URLCache.shared = URLCache(memoryCapacity: 64 << 20, diskCapacity: 400 << 20)
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environment(app)
+                .tint(.zfBlue)
+        }
+    }
+}
+
+/// Gedeelde toestand: de verbinding met het forum en of je bent ingelogd.
+@MainActor @Observable
+final class AppModel {
+    let client = ForumClient()
+    private(set) var status = ForumStatus()
+    /// Netwerk: wifi of niet (voor "foto's alleen via wifi").
+    let network = NetworkWatcher()
+
+    init() {
+        let client = client
+        Task { [weak self] in
+            for await s in await client.statusUpdates() { self?.status = s }
+        }
+        // Recent alvast ophalen bij het starten.
+        let period = RecentPeriod(rawValue: UserDefaults.standard.integer(forKey: Settings.recentPeriodKey)) ?? .sinceLastVisit
+        Task { await client.prefetchTopicList(ForumClient.recentUrl(sel: period.rawValue)) }
+    }
+}
+
+/// Een scherm om naartoe te gaan binnen een tabblad.
+enum Route: Hashable {
+    case topic(url: String, title: String)
+    case category(url: String, name: String)
+    case topicList(url: String, title: String, needsLogin: Bool)
+    case messages
+    case pm(id: String, box: PmBox, partner: String)
+    case settings
+}
+
+struct RootView: View {
+    @Environment(AppModel.self) private var app
+    @State private var tab = Tab.recent
+
+    enum Tab: Hashable { case recent, forum, search, mine }
+
+    var body: some View {
+        TabView(selection: $tab) {
+            TabStack { RecentView() }
+                .tabItem { Label("Recent", systemImage: "clock") }
+                .tag(Tab.recent)
+            TabStack { ForumIndexView() }
+                .tabItem { Label("Forum", systemImage: "list.bullet.rectangle") }
+                .tag(Tab.forum)
+            TabStack { SearchView() }
+                .tabItem { Label("Zoeken", systemImage: "magnifyingglass") }
+                .tag(Tab.search)
+            TabStack { MineView() }
+                .tabItem { Label("Mijn", systemImage: "person.crop.circle") }
+                .badge(app.status.pmUnread ?? 0)
+                .tag(Tab.mine)
+        }
+    }
+}
+
+/// Een NavigationStack per tabblad. Links naar onderwerpen van het forum (in berichten)
+/// openen hier in de app; andere links in de browser.
+struct TabStack<Root: View>: View {
+    @ViewBuilder var root: () -> Root
+    @State private var path = NavigationPath()
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            root()
+                .navigationDestination(for: Route.self) { route in
+                    switch route {
+                    case .topic(let url, let title): TopicView(url: url, title: title)
+                    case .category(let url, let name): TopicListView(url: url, title: name, isCategory: true)
+                    case .topicList(let url, let title, let needsLogin): TopicListView(url: url, title: title, needsLogin: needsLogin)
+                    case .messages: MessagesView()
+                    case .pm(let id, let box, let partner): PmView(id: id, box: box, partner: partner)
+                    case .settings: SettingsView()
+                    }
+                }
+        }
+        .environment(\.navigate, { path.append($0) })
+        .environment(\.openURL, OpenURLAction { url in
+            let s = url.absoluteString
+            if ForumParser.isTopicUrl(s) {
+                path.append(Route.topic(url: ForumParser.fixUrl(s), title: ""))
+                return .handled
+            }
+            return .systemAction
+        })
+    }
+}
+
+extension Color {
+    /// Het blauw van het forum.
+    static let zfBlue = Color(red: 0.11, green: 0.36, blue: 0.62)
+}
+
+extension EnvironmentValues {
+    /// Naar een scherm gaan binnen het huidige tabblad.
+    @Entry var navigate: (Route) -> Void = { _ in }
+}
+
+/// Een rij die naar een scherm gaat. Eerst [before] (om alvast te beginnen met ophalen), dan navigeren.
+/// Een NavigationLink met een extra tik-gebaar werkt niet: dat gebaar slokt de tik op.
+struct NavButton<Label: View>: View {
+    let route: Route
+    var before: () -> Void = {}
+    @ViewBuilder let label: () -> Label
+    @Environment(\.navigate) private var navigate
+
+    var body: some View {
+        Button {
+            before()
+            navigate(route)
+        } label: {
+            HStack(spacing: 8) {
+                label()
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}

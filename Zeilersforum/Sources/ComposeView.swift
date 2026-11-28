@@ -1,0 +1,461 @@
+import PhotosUI
+import SwiftUI
+import UniformTypeIdentifiers
+import ZeilersforumKit
+
+/// Wat er geschreven wordt.
+enum ComposeKind: Identifiable {
+    case reply(replyUrl: String, title: String, quote: String?)
+    case newTopic(createUrl: String, category: String)
+    case edit(editUrl: String)
+    case pmNew(to: String?)
+    case pmReply(form: PostForm, partner: String, quote: String?)
+
+    var id: String {
+        switch self {
+        case .reply(let u, _, let q): "reply|\(u)|\(q?.hashValue ?? 0)"
+        case .newTopic(let u, _): "new|\(u)"
+        case .edit(let u): "edit|\(u)"
+        case .pmNew(let to): "pm|\(to ?? "")"
+        case .pmReply(let f, _, _): "pmreply|\(f.postUrl)"
+        }
+    }
+
+    var isPm: Bool { if case .pmNew = self { true } else if case .pmReply = self { true } else { false } }
+
+    var title: String {
+        switch self {
+        case .reply: "Reageren"
+        case .newTopic: "Nieuw onderwerp"
+        case .edit: "Bewerken"
+        case .pmNew: "Nieuw bericht"
+        case .pmReply(_, let p, _): "Aan \(p)"
+        }
+    }
+}
+
+/// Een gekozen foto (al verkleind) of bestand om mee te sturen.
+struct PickedFile: Identifiable {
+    let id = UUID()
+    /// Alleen foto's: koppelt aan [attachment:key] in de tekst.
+    let key: Int?
+    let fileName: String
+    let data: Data
+    let mimeType: String
+    var isPhoto: Bool { key != nil }
+}
+
+struct ComposeView: View {
+    let kind: ComposeKind
+    /// Na versturen; bij een nieuw onderwerp met het adres ervan.
+    let onDone: (String?) -> Void
+
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var form: PostForm?
+    @State private var loadError: String?
+    @State private var subject = ""
+    @State private var value = EditorText("")
+    @State private var original = ""
+    @State private var toName = ""
+    @State private var copyToMe = false
+    @State private var files: [PickedFile] = []
+    @State private var removeExisting: Set<String> = []
+    @State private var nextKey = 1
+    @State private var sending = false
+    @State private var sendError: String?
+    @State private var photoItems: [PhotosPickerItem] = []
+    @State private var importing = false
+    @State private var showPreview = false
+    @State private var showSmileys = false
+    @State private var confirmDiscard = false
+
+    private var dirty: Bool { value.text != original || !files.isEmpty }
+    private var showsSubject: Bool {
+        switch kind {
+        case .newTopic: true
+        case .edit: form?.subjectEditable ?? false
+        default: false
+        }
+    }
+    private var canSend: Bool {
+        guard form != nil, !sending, !value.text.trimmed.isEmpty else { return false }
+        if case .newTopic = kind, subject.trimmed.isEmpty { return false }
+        if case .pmNew = kind, toName.trimmed.isEmpty { return false }
+        return true
+    }
+    private var uploadCount: Int { files.count + (form?.attachments.filter { !removeExisting.contains($0.id) }.count ?? 0) }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if form != nil { editor }
+                else if let loadError { ErrorView(message: loadError) { Task { await loadForm() } } }
+                else { ProgressView() }
+            }
+            .navigationTitle(kind.title)
+            .inlineTitle()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Annuleer") { if dirty { confirmDiscard = true } else { dismiss() } }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    if sending { ProgressView() } else {
+                        Button("Verstuur") { Task { await send() } }.disabled(!canSend)
+                    }
+                }
+            }
+            .confirmationDialog("Weggooien wat je hebt geschreven?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+                Button("Weggooien", role: .destructive) { dismiss() }
+            }
+            .alert("Niet verstuurd", isPresented: Binding(get: { sendError != nil }, set: { if !$0 { sendError = nil } })) {
+                Button("OK") {}
+            } message: { Text(sendError ?? "") }
+            .sheet(isPresented: $showPreview) { PreviewSheet(text: Self.previewText(value.text, files: files)) }
+            .sheet(isPresented: $showSmileys) {
+                SmileySheet(smileys: form?.smileys ?? []) { value = BBCode.smiley(value, $0); showSmileys = false }
+                    .presentationDetents([.medium])
+            }
+            .fileImporter(isPresented: $importing, allowedContentTypes: Self.allowedTypes, allowsMultipleSelection: true) { result in
+                if case .success(let urls) = result { addFiles(urls) }
+            }
+            .onChange(of: photoItems) { Task { await addPhotos() } }
+        }
+        .interactiveDismissDisabled(dirty)
+        .task { if form == nil { await loadForm() } }
+    }
+
+    private var editor: some View {
+        VStack(spacing: 0) {
+            if case .pmNew = kind {
+                TextField("Aan (gebruikersnaam)", text: $toName).plainInput()
+                    .padding(.horizontal).padding(.vertical, 10)
+                Divider()
+            }
+            if showsSubject {
+                TextField("Onderwerp", text: $subject)
+                    .font(.headline)
+                    .padding(.horizontal).padding(.vertical, 10)
+                Divider()
+            }
+            FormatBar(value: $value, hasSmileys: !(form?.smileys.isEmpty ?? true),
+                      canAttach: !kind.isPm && uploadCount < ForumClient.maxAttachments,
+                      canPreview: !kind.isPm,
+                      photoItems: $photoItems,
+                      maxPhotos: ForumClient.maxAttachments - uploadCount,
+                      onSmileys: { showSmileys = true },
+                      onFile: { importing = true },
+                      onPreview: { showPreview = true })
+            Divider()
+            BBTextEditor(value: $value)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if !files.isEmpty || !(form?.attachments.isEmpty ?? true) {
+                Divider()
+                attachmentsBar
+            }
+            if kind.isPm {
+                Divider()
+                Toggle("Kopie naar mezelf", isOn: $copyToMe).padding(.horizontal).padding(.vertical, 8)
+            }
+        }
+    }
+
+    /// Bijlagen: foto's met "Invoegen" (op de plek van de cursor) en bestanden; bij bewerken ook de bestaande.
+    private var attachmentsBar: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 10) {
+                ForEach(form?.attachments ?? []) { a in
+                    let removed = removeExisting.contains(a.id)
+                    AttachmentChip(title: a.name, thumbURL: a.thumb, thumbData: nil, crossed: removed,
+                                   insertTitle: value.text.contains("[attachment=\(a.id)]") || removed ? nil : "Invoegen",
+                                   onInsert: { value = BBCode.insert(value, BBCode.existingTag(id: a.id, name: a.name)) },
+                                   onRemove: {
+                                       if removed { removeExisting.remove(a.id) } else {
+                                           removeExisting.insert(a.id)
+                                           value.text = BBCode.removeExisting(value.text, id: a.id)
+                                       }
+                                   })
+                }
+                ForEach(files) { f in
+                    AttachmentChip(title: f.fileName, thumbURL: nil, thumbData: f.isPhoto ? f.data : nil, crossed: false,
+                                   insertTitle: f.isPhoto && !value.text.contains("[attachment:\(f.key!)]") ? "Invoegen" : nil,
+                                   onInsert: { value = BBCode.insert(value, BBCode.photoTag(key: f.key!, fileName: f.fileName) + "\n") },
+                                   onRemove: {
+                                       if let k = f.key { value.text = BBCode.removePhoto(value.text, key: k) }
+                                       files.removeAll { $0.id == f.id }
+                                   })
+                }
+            }
+            .padding(.horizontal).padding(.vertical, 8)
+        }
+        .frame(height: 96)
+    }
+
+    // MARK: - Laden en versturen
+
+    private func loadForm() async {
+        loadError = nil
+        do {
+            switch kind {
+            case .reply(let url, let title, let quote):
+                let f = try await app.client.replyForm(url, topicTitle: title)
+                form = f
+                let start = (f.message.trimmed.isEmpty ? "" : f.message) + (quote ?? "")
+                value = EditorText(start); original = start
+            case .newTopic(let url, _):
+                form = try await app.client.newTopicForm(url)
+            case .edit(let url):
+                let f = try await app.client.editForm(url)
+                form = f
+                subject = f.subject
+                value = EditorText(f.message); original = f.message
+            case .pmNew(let to):
+                form = try await app.client.pmNewForm()
+                toName = to ?? ""
+            case .pmReply(let f, _, let quote):
+                form = f
+                value = EditorText(quote ?? ""); original = quote ?? ""
+            }
+        } catch { loadError = describe(error) }
+    }
+
+    private var uploads: [Upload] {
+        files.map { Upload(fileName: $0.fileName, data: $0.data, mimeType: $0.mimeType, key: $0.key) }
+    }
+
+    private func send() async {
+        guard let form else { return }
+        sending = true
+        defer { sending = false }
+        do {
+            var result: String?
+            switch kind {
+            case .reply:
+                try await app.client.postReply(form, message: value.text, uploads: uploads)
+            case .newTopic:
+                result = try await app.client.createTopic(form, subject: subject, message: value.text, uploads: uploads)
+            case .edit:
+                try await app.client.editPost(form, subject: subject, message: value.text, uploads: uploads, removeAttachments: removeExisting)
+            case .pmNew:
+                try await app.client.pmSend(form, text: value.text, toName: toName, copyToMe: copyToMe)
+            case .pmReply:
+                try await app.client.pmSend(form, text: value.text, toName: nil, copyToMe: copyToMe)
+            }
+            onDone(result)
+            dismiss()
+        } catch { sendError = describe(error) }
+    }
+
+    private func addPhotos() async {
+        let items = photoItems
+        photoItems = []
+        for item in items where files.count < ForumClient.maxAttachments {
+            guard let data = try? await item.loadTransferable(type: Data.self), let jpeg = compressPhoto(data) else { continue }
+            let key = nextKey
+            nextKey += 1
+            files.append(PickedFile(key: key, fileName: "foto-\(key).jpg", data: jpeg, mimeType: "image/jpeg"))
+        }
+    }
+
+    private func addFiles(_ urls: [URL]) {
+        for url in urls where uploadCount < ForumClient.maxAttachments {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            guard let data = try? Data(contentsOf: url) else { continue }
+            let ext = url.pathExtension.lowercased()
+            let isImage = ["jpg", "jpeg", "png", "gif"].contains(ext)
+            if isImage, let jpeg = compressPhoto(data) {
+                let key = nextKey
+                nextKey += 1
+                files.append(PickedFile(key: key, fileName: url.deletingPathExtension().lastPathComponent + ".jpg", data: jpeg, mimeType: "image/jpeg"))
+            } else {
+                let mime = UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
+                files.append(PickedFile(key: nil, fileName: url.lastPathComponent, data: data, mimeType: mime))
+            }
+        }
+    }
+
+    static let allowedTypes: [UTType] = ForumClient.allowedExtensions.compactMap { UTType(filenameExtension: $0) }
+
+    /// Voor het voorbeeld: nieuwe foto's bestaan nog niet op het forum; laat de naam zien.
+    static func previewText(_ text: String, files: [PickedFile]) -> String {
+        var t = text
+        for f in files where f.isPhoto {
+            t = t.replacingOccurrences(of: BBCode.photoTag(key: f.key!, fileName: f.fileName), with: "[i]📷 \(f.fileName)[/i]")
+        }
+        return t
+    }
+}
+
+/// De opmaakbalk boven het berichtveld.
+private struct FormatBar: View {
+    @Binding var value: EditorText
+    let hasSmileys: Bool
+    let canAttach: Bool
+    let canPreview: Bool
+    @Binding var photoItems: [PhotosPickerItem]
+    let maxPhotos: Int
+    let onSmileys: () -> Void
+    let onFile: () -> Void
+    let onPreview: () -> Void
+
+    @State private var askLink = false
+    @State private var linkUrl = ""
+    @State private var linkLabel = ""
+    @State private var askUrl: UrlKind?
+
+    enum UrlKind: String, Identifiable { case image = "Afbeelding", video = "Video"; var id: String { rawValue } }
+
+    private static let colors: [(String, String)] = [
+        ("#000000", "Zwart"), ("#888888", "Grijs"), ("#BB0000", "Donkerrood"), ("#FF0000", "Rood"),
+        ("#FF8800", "Oranje"), ("#BB8800", "Okergeel"), ("#008800", "Groen"), ("#004400", "Donkergroen"),
+        ("#0000FF", "Blauw"), ("#000088", "Donkerblauw"), ("#8800BB", "Paars"), ("#BB0088", "Roze"),
+    ]
+    private static let sizes: [(Int, String)] = [(1, "Heel klein"), (2, "Klein"), (3, "Normaal"), (4, "Groot"), (5, "Groter"), (6, "Grootst")]
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 2) {
+                tool("bold", "Vet") { value = BBCode.bold(value) }
+                tool("italic", "Cursief") { value = BBCode.italic(value) }
+                tool("underline", "Onderstrepen") { value = BBCode.underline(value) }
+                tool("strikethrough", "Doorhalen") { value = BBCode.strike(value) }
+                tool("text.quote", "Citaat") { value = BBCode.quote(value) }
+                tool("link", "Link") { linkUrl = ""; linkLabel = ""; askLink = true }
+                Menu {
+                    Button("Opsomming") { value = BBCode.list(value, ordered: false) }
+                    Button("Genummerd") { value = BBCode.list(value, ordered: true) }
+                } label: { icon("list.bullet") }
+                Menu {
+                    ForEach(Self.colors, id: \.0) { c in Button(c.1) { value = BBCode.color(value, c.0) } }
+                } label: { icon("paintpalette") }
+                Menu {
+                    ForEach(Self.sizes, id: \.0) { s in Button(s.1) { value = BBCode.size(value, s.0) } }
+                } label: { icon("textformat.size") }
+                if hasSmileys { tool("face.smiling", "Smileys", action: onSmileys) }
+                if canAttach {
+                    PhotosPicker(selection: $photoItems, maxSelectionCount: max(1, maxPhotos), matching: .images) { icon("photo") }
+                    tool("paperclip", "Bestand", action: onFile)
+                }
+                Menu {
+                    Button("Afbeelding (adres)") { linkUrl = ""; askUrl = .image }
+                    Button("Video (adres)") { linkUrl = ""; askUrl = .video }
+                    Button("Code") { value = BBCode.code(value) }
+                    Button("Spoiler") { value = BBCode.spoiler(value) }
+                    Button("Centreren") { value = BBCode.center(value) }
+                } label: { icon("ellipsis.circle") }
+                if canPreview {
+                    Button("Voorbeeld", action: onPreview).buttonStyle(.bordered).padding(.leading, 6)
+                }
+            }
+            .padding(.horizontal, 8).padding(.vertical, 4)
+        }
+        .alert("Link", isPresented: $askLink) {
+            TextField("Adres", text: $linkUrl).plainInput()
+            TextField("Tekst (mag leeg)", text: $linkLabel)
+            Button("Invoegen") { if !linkUrl.trimmed.isEmpty { value = BBCode.link(value, url: linkUrl, label: linkLabel) } }
+            Button("Annuleer", role: .cancel) {}
+        }
+        .alert(askUrl?.rawValue ?? "", isPresented: Binding(get: { askUrl != nil }, set: { if !$0 { askUrl = nil } })) {
+            TextField("Adres", text: $linkUrl).plainInput()
+            Button("Invoegen") {
+                guard !linkUrl.trimmed.isEmpty, let k = askUrl else { return }
+                value = k == .image ? BBCode.image(value, url: linkUrl) : BBCode.video(value, url: linkUrl)
+            }
+            Button("Annuleer", role: .cancel) {}
+        }
+    }
+
+    private func icon(_ name: String) -> some View {
+        Image(systemName: name).frame(width: 36, height: 34).contentShape(Rectangle())
+    }
+
+    private func tool(_ name: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { icon(name) }.accessibilityLabel(label).buttonStyle(.plain).foregroundStyle(.tint)
+    }
+}
+
+private struct AttachmentChip: View {
+    let title: String
+    let thumbURL: String?
+    let thumbData: Data?
+    let crossed: Bool
+    let insertTitle: String?
+    let onInsert: () -> Void
+    let onRemove: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Group {
+                if let thumbData, let img = imageFromData(thumbData) { img.resizable().scaledToFill() }
+                else if let thumbURL, let u = URL(string: thumbURL) {
+                    AsyncImage(url: u) { $0.resizable().scaledToFill() } placeholder: { Color.secondary.opacity(0.2) }
+                } else { Image(systemName: "doc").font(.title2).foregroundStyle(.secondary) }
+            }
+            .frame(width: 56, height: 56)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .opacity(crossed ? 0.4 : 1)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.caption).lineLimit(1).strikethrough(crossed).frame(maxWidth: 130, alignment: .leading)
+                HStack(spacing: 10) {
+                    if let insertTitle { Button(insertTitle, action: onInsert).font(.caption.bold()) }
+                    Button(crossed ? "Houden" : "Weg", role: crossed ? nil : .destructive, action: onRemove).font(.caption)
+                }
+            }
+        }
+        .padding(6)
+        .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+/// De smileys van het forum.
+private struct SmileySheet: View {
+    let smileys: [Smiley]
+    let onPick: (String) -> Void
+
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 48))], spacing: 12) {
+                ForEach(smileys, id: \.code) { s in
+                    Button { onPick(s.code) } label: {
+                        AsyncImage(url: URL(string: s.image)) { $0.resizable().scaledToFit() } placeholder: { Text(s.code).font(.caption2) }
+                            .frame(width: 30, height: 30)
+                            .frame(width: 48, height: 48)
+                    }
+                    .accessibilityLabel(s.code)
+                }
+            }
+            .padding()
+        }
+    }
+}
+
+/// Voorbeeld: het forum maakt de tekst op zoals hij geplaatst zou worden (er wordt niets geplaatst).
+private struct PreviewSheet: View {
+    let text: String
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var blocks: [Block]?
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                if let blocks {
+                    BlocksView(blocks: blocks).padding()
+                } else if let error {
+                    Text(error).foregroundStyle(.secondary).padding()
+                } else {
+                    ProgressView().padding(40)
+                }
+            }
+            .navigationTitle("Voorbeeld")
+            .inlineTitle()
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Klaar") { dismiss() } } }
+        }
+        .task {
+            do { blocks = try await app.client.preview(text) } catch { self.error = describe(error) }
+        }
+    }
+}

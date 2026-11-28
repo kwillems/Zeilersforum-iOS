@@ -1,0 +1,70 @@
+# Zeilersforum-app voor iPhone en iPad
+
+App voor [zeilersforum.nl](https://zeilersforum.nl) op iPhone en iPad. De Android-versie staat in een eigen repo, [Zeilersforum](https://github.com/kwillems/Zeilersforum). Daar is uitgezocht hoe het forum werkt. Deze app gebruikt dezelfde aanpak, vertaald naar Swift.
+
+## Functies
+- Tabbladen **Recent** (Recente discussies, periode instelbaar), **Forum** (categorieën en subcategorieën), **Zoeken** (hele bericht of alleen titels; afgelopen jaar of alles) en **Mijn** (meegedaan, zelf gestart, privéberichten, instellingen)
+- Onderwerpen lezen met foto's, citaten, smileys (als emoji), video-links en bijlagen; pagina's laden vanzelf bij tijdens het scrollen
+- Volgorde **oud → nieuw** of **nieuw → oud**, "verder waar je was gebleven", naar het begin, het nieuwste of een bepaalde pagina
+- "Wie leest er mee?" bovenaan een onderwerp (als je bent ingelogd)
+- Fotoviewer met vegen en zoomen
+- Inloggen (wachtwoord in de sleutelhanger), automatisch opnieuw inloggen als de sessie verlopen is
+- Reageren, citeren, nieuw onderwerp, eigen berichten bewerken en verwijderen
+- Opmaakbalk (vet, cursief, onderstrepen, doorhalen, citaat, link, lijsten, kleur, grootte, afbeelding, video, code, spoiler, centreren), de smileys van het forum, en een Voorbeeld dat het forum zelf opmaakt
+- Bijlagen: foto's (verkleind tot max. 1024 px), met "Invoegen" op de plek van de cursor, en bestanden van de typen die het forum toestaat (max. 6 per bericht)
+- Privéberichten: postvak in, verzonden, lezen, beantwoorden, nieuw bericht en verwijderen, met teller voor ongelezen berichten
+- Foto's in berichten: altijd laden, alleen via wifi, of pas na een tik
+- Forumlinks in berichten openen in de app
+- iPad: de berichten blijven op een leesbare breedte
+
+Nog niet overgenomen van Android: threads verbergen, een keuze uit app-iconen en de keuze waar de opmaakbalk staat.
+
+## Bouwen
+Nodig: een Mac met **Xcode** (16 of nieuwer) en [XcodeGen](https://github.com/yonaskolb/XcodeGen).
+
+```bash
+brew install xcodegen
+xcodegen                 # maakt Zeilersforum.xcodeproj uit project.yml
+open Zeilersforum.xcodeproj
+```
+
+Kies in Xcode bij *Signing & Capabilities* je team, en daarna een simulator of je eigen iPhone. De app werkt vanaf iOS 17.
+
+- Bundle-ID `nl.kwillems.zeilersforum`
+- SwiftUI, iOS 17+, iPhone en iPad
+- [SwiftSoup](https://github.com/scinfu/SwiftSoup) (MIT) voor het lezen van de HTML, net als jsoup in de Android-app
+
+## Controleren zonder Xcode
+Het deel dat met het forum praat, is een los Swift-pakket. Dat bouwt en controleert ook met alleen de Command Line Tools:
+
+```bash
+cd ZeilersforumKit
+swift run zfcheck --fetch   # haalt voorbeeldpagina's (als gast) op naar Fixtures/ en controleert de parser
+swift run zfcheck           # controleert met de opgeslagen pagina's
+swift run zfcheck --live    # controleert met de echte site, zonder iets op te slaan
+```
+
+De opgeslagen pagina's staan niet in git, omdat het inhoud van het forum is.
+
+`scripts/check-app.sh` compileert de schermen als Mac-programma, om fouten te vinden zonder Xcode. De paar iOS-specifieke delen (het berichtveld en het verkleinen van foto's) controleert alleen Xcode.
+
+## Code
+| Map / bestand | Inhoud |
+|---|---|
+| `ZeilersforumKit/Sources/ZeilersforumKit/ForumParser.swift` | Alles wat afhangt van de HTML-opbouw van de site (Joomla + Kunena, template blue_eagle). Overgenomen van `ForumParser.kt`; houd ze gelijk |
+| `ZeilersforumKit/Sources/ZeilersforumKit/ForumClient.swift` | Pagina's ophalen (alleen het forumgedeelte, `tmpl=component`), inloggen (Community Builder), reageren, bijlagen, voorbeeld, privéberichten. Overgenomen van `ForumRepository.kt` |
+| `ZeilersforumKit/Sources/ZeilersforumKit/Storage.swift` | Sleutelhanger, cookies bewaren, bewaarde pagina's |
+| `ZeilersforumKit/Sources/ZeilersforumKit/BBCode.swift` | De opmaakknoppen (gelijk aan `BbEditor.kt`) |
+| `ZeilersforumKit/Sources/ZeilersforumKit/RichText.swift` | HTML van een bericht naar opgemaakte tekst |
+| `Zeilersforum/Sources/` | De schermen (SwiftUI) |
+
+Verandert de website, dan hoeft meestal alleen `ForumParser.swift` aangepast te worden, en in de Android-app `ForumParser.kt`.
+
+## Licentie
+Copyright © 2026 Koen Willems
+
+De code van deze app valt onder de [Mozilla Public License 2.0](LICENSE) (MPL-2.0). Je mag hem gebruiken, aanpassen en verspreiden, ook via de App Store. Wie bestanden van deze app aanpast en verspreidt, moet die aangepaste bestanden ook onder de MPL-2.0 en met broncode beschikbaar maken. De software wordt geleverd zonder enige garantie.
+
+Het app-icoon komt uit `art/iconen/icoon-e.svg` van de Android-app; de twee gestileerde zeilen daarin komen uit het logo van het forum. De naam **Zeilersforum**, het logo van het forum en de inhoud van [zeilersforum.nl](https://zeilersforum.nl) zijn van het forum en vallen niet onder de licentie.
+
+SwiftSoup valt onder de MIT-licentie.
