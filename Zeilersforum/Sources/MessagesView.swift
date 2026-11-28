@@ -33,7 +33,7 @@ struct MessagesView: View {
                     let (id, b) = (m.id, box)
                     Task { await app.client.prefetchPm(id, box: b) }
                 }) { PmRow(item: m, box: box) }
-                    .onAppear { if m.id == items.last?.id { Task { await loadMore() } } }
+                    .onAppear { if isNearEnd(m.id, in: items.map(\.id), ahead: 10) { Task { await loadMore() } } }
             }
             if loading && !items.isEmpty { HStack { Spacer(); ProgressView(); Spacer() } }
         }

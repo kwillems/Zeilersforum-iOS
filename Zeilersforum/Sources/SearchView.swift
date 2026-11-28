@@ -50,7 +50,7 @@ struct SearchView: View {
                             let u = r.url
                             Task { await app.client.prefetchTopicPage(u) }
                         }) { SearchRow(result: r) }
-                            .onAppear { if r.id == results.last?.id { Task { await loadMore() } } }
+                            .onAppear { if isNearEnd(r.id, in: results.map(\.id), ahead: 10) { Task { await loadMore() } } }
                     }
                 }
             }

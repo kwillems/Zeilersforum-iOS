@@ -30,6 +30,8 @@ struct TopicView: View {
     @State private var deleting: Post?
     @State private var actionError: String?
     @State private var started = false
+    /// Het bericht (of de kop) dat nu bovenaan in beeld staat.
+    @State private var topId: String?
     @State private var showLogin = false
     @AppStorage(Settings.imageModeKey) private var imageModeRaw = ImageMode.always.rawValue
     /// Foto's die al vooruit zijn opgehaald.
@@ -37,6 +39,7 @@ struct TopicView: View {
     @Environment(\.displayScale) private var displayScale
 
     private static let headerId = "kop"
+    private static let earlierId = "eerder"
 
     private var order: PostOrder { PostOrder(rawValue: orderRaw) ?? .oldestFirst }
     private var baseUrl: String { ForumParser.baseTopicUrl(url) }
@@ -66,14 +69,18 @@ struct TopicView: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     header.id(Self.headerId)
                     if let p = earlierPage {
-                        Button { Task { await load(page: p, scrollToFirst: false) } } label: {
-                            Label(order == .oldestFirst ? "Eerdere berichten (pagina \(p))" : "Nieuwere berichten (pagina \(p))",
-                                  systemImage: "chevron.up")
-                                .frame(maxWidth: .infinity)
+                        // Ook naar boven doorlopend: komt dit in beeld, dan de pagina erboven laden,
+                        // terwijl de berichten die je ziet op hun plek blijven.
+                        HStack(spacing: 8) {
+                            Spacer()
+                            ProgressView()
+                            Text(order == .oldestFirst ? "Eerdere berichten (pagina \(p))" : "Nieuwere berichten (pagina \(p))")
+                                .font(.footnote).foregroundStyle(.secondary)
+                            Spacer()
                         }
-                        .buttonStyle(.bordered)
                         .padding()
-                        .disabled(loading)
+                        .id(Self.earlierId)
+                        .task(id: p) { await loadEarlier(p) }
                     }
                     ForEach(rows, id: \.post.id) { row in
                         PostView(post: row.post,
@@ -88,6 +95,8 @@ struct TopicView: View {
                             .onAppear {
                                 remember(row.post, page: row.page)
                                 prefetchImages(after: row.post.id)
+                                loadAhead(from: row.post.id)
+                                loadAheadUp(from: row.post.id)
                             }
                         Divider()
                     }
@@ -103,9 +112,12 @@ struct TopicView: View {
                         footer
                     }
                 }
+                .scrollTargetLayout()
                 .readingTextSize()
                 .readingColumn()
             }
+            // Houdt bij welk bericht bovenaan staat, en houdt dat op zijn plek als er erboven berichten bijkomen.
+            .scrollPosition(id: $topId, anchor: .topLeading)
             .onChange(of: scrollTarget) {
                 guard let t = scrollTarget else { return }
                 // Even wachten tot de lijst is opgebouwd.
@@ -113,9 +125,9 @@ struct TopicView: View {
                     // Het eerste bericht: helemaal naar boven, met de categorie en "Leest mee" erboven in beeld
                     // (zoals in de Android-app). Anders verdwijnt die kop onder de titelbalk.
                     if t == rows.first?.post.id {
-                        proxy.scrollTo(Self.headerId, anchor: .top)
+                        proxy.scrollTo(Self.headerId, anchor: .topLeading)
                     } else {
-                        proxy.scrollTo(t, anchor: .top)
+                        proxy.scrollTo(t, anchor: .topLeading)
                     }
                     scrollTarget = nil
                 }
@@ -188,6 +200,8 @@ struct TopicView: View {
             }
         }
         .padding(.horizontal).padding(.top, 8)
+        // Even breed als de berichten: anders schuift het onderwerp opzij als de app naar de kop springt.
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var footer: some View {
@@ -266,11 +280,15 @@ struct TopicView: View {
         loading = true
         defer { loading = false }
         do {
-            let p = try await app.client.topicPage(pageUrl)
+            // In een eigen taak: verdwijnt het laadregeltje dat dit startte uit beeld, dan breekt iOS
+            // die af; het ophalen moet dan gewoon doorgaan.
+            let client = app.client
+            let p = try await Task { try await client.topicPage(pageUrl) }.value
             apply(p)
             if let focus { scrollTarget = focus }
             error = nil
         } catch {
+            guard !isCancellation(error) else { return }
             if pages.isEmpty { self.error = describe(error) } else { actionError = describe(error) }
         }
     }
@@ -322,6 +340,39 @@ struct TopicView: View {
         } else {
             await refresh()
         }
+    }
+
+    /// Omhoog net zo: de pagina erboven al laden als je binnen 10 berichten van de bovenkant bent,
+    /// zodat je niet bovenaan hoeft te wachten.
+    private func loadAheadUp(from postId: String) {
+        guard let earlier = earlierPage else { return }
+        let all = rows
+        guard let i = all.firstIndex(where: { $0.post.id == postId }), i < 10 else { return }
+        Task { await loadEarlier(earlier) }
+    }
+
+    /// De pagina boven de getoonde laden (omhoog scrollen), zonder dat wat je leest verspringt.
+    private func loadEarlier(_ page: Int) async {
+        // Eerst het openen afmaken (springen naar waar je was), anders laadt dit al voordat je iets doet.
+        while loading || scrollTarget != nil { try? await Task.sleep(nanoseconds: 100_000_000) }
+        guard pages[page] == nil, earlierPage == page else { return }
+        await load(page: page, scrollToFirst: false)
+        // Het bericht dat bovenaan stond, daar laten staan (bovenaan gescrold: het eerste oude bericht).
+        let oldFirst = rows.first { $0.page != page }?.post.id
+        let anchor = (topId == nil || topId == Self.headerId || topId == Self.earlierId) ? oldFirst : topId
+        if let anchor {
+            topId = anchor
+            DispatchQueue.main.async { topId = anchor }
+        }
+    }
+
+    /// Zoals in de Android-app: de volgende pagina al laden als je nog 10 berichten van het einde bent,
+    /// zodat het scrollen doorloopt in plaats van onderaan op de pagina te wachten.
+    private func loadAhead(from postId: String) {
+        guard let next = laterPage, !loading else { return }
+        let all = rows
+        guard let i = all.firstIndex(where: { $0.post.id == postId }), i >= all.count - 10 else { return }
+        Task { await load(page: next, scrollToFirst: false) }
     }
 
     /// Zoals in de Android-app: de foto's van de volgende berichten alvast ophalen (5 berichten via wifi,

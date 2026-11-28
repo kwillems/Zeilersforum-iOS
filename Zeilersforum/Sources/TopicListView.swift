@@ -93,7 +93,8 @@ struct TopicListView: View {
                                 .tint(.gray)
                         }
                     }
-                    .onAppear { if t.id == visibleTopics.last?.id { Task { await loadMore() } } }
+                    // Zoals in de Android-app: 15 onderwerpen voor het einde al de volgende pagina laden.
+                    .onAppear { if isNearEnd(t.id, in: visibleTopics.map(\.id), ahead: 15) { Task { await loadMore() } } }
                 }
                 if loading && !topics.isEmpty {
                     HStack { Spacer(); ProgressView(); Spacer() }
@@ -347,4 +348,15 @@ struct UndoBanner: View {
         .background(Color.black.opacity(0.85), in: Capsule())
         .shadow(radius: 6, y: 2)
     }
+}
+
+/// Staat [id] binnen de laatste [ahead] van de lijst? Dan alvast de volgende pagina laden.
+func isNearEnd(_ id: String, in ids: [String], ahead: Int) -> Bool {
+    guard let i = ids.lastIndex(of: id) else { return false }
+    return i >= ids.count - ahead
+}
+
+/// Afgebroken (bijvoorbeeld omdat het scherm weg is): geen fout om te melden.
+func isCancellation(_ error: Error) -> Bool {
+    error is CancellationError || (error as? URLError)?.code == .cancelled
 }
