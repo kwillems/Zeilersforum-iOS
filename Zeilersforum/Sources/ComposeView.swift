@@ -70,6 +70,7 @@ struct ComposeView: View {
     @State private var showPreview = false
     @State private var showSmileys = false
     @State private var confirmDiscard = false
+    @AppStorage(Settings.editorToolbarTopKey) private var toolbarTop = false
 
     private var dirty: Bool { value.text != original || !files.isEmpty }
     private var showsSubject: Bool {
@@ -139,15 +140,10 @@ struct ComposeView: View {
                     .padding(.horizontal).padding(.vertical, 10)
                 Divider()
             }
-            FormatBar(value: $value, hasSmileys: !(form?.smileys.isEmpty ?? true),
-                      canAttach: !kind.isPm && uploadCount < ForumClient.maxAttachments,
-                      canPreview: !kind.isPm,
-                      photoItems: $photoItems,
-                      maxPhotos: ForumClient.maxAttachments - uploadCount,
-                      onSmileys: { showSmileys = true },
-                      onFile: { importing = true },
-                      onPreview: { showPreview = true })
-            Divider()
+            if toolbarTop {
+                formatBar
+                Divider()
+            }
             BBTextEditor(value: $value)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             if !files.isEmpty || !(form?.attachments.isEmpty ?? true) {
@@ -158,7 +154,23 @@ struct ComposeView: View {
                 Divider()
                 Toggle("Kopie naar mezelf", isOn: $copyToMe).padding(.horizontal).padding(.vertical, 8)
             }
+            if !toolbarTop {
+                // Onderaan: direct boven het toetsenbord, bij je duim.
+                Divider()
+                formatBar.background(.bar)
+            }
         }
+    }
+
+    private var formatBar: some View {
+        FormatBar(value: $value, hasSmileys: !(form?.smileys.isEmpty ?? true),
+                  canAttach: !kind.isPm && uploadCount < ForumClient.maxAttachments,
+                  canPreview: !kind.isPm,
+                  photoItems: $photoItems,
+                  maxPhotos: ForumClient.maxAttachments - uploadCount,
+                  onSmileys: { showSmileys = true },
+                  onFile: { importing = true },
+                  onPreview: { showPreview = true })
     }
 
     /// Bijlagen: foto's met "Invoegen" (op de plek van de cursor) en bestanden; bij bewerken ook de bestaande.

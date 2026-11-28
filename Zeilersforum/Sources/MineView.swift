@@ -135,6 +135,7 @@ struct SettingsView: View {
     @AppStorage(Settings.resumeOldestKey) private var resumeOldest = true
     @AppStorage(Settings.resumeNewestKey) private var resumeNewest = false
     @AppStorage(Settings.hideTopicsKey) private var hideTopics = false
+    @AppStorage(Settings.editorToolbarTopKey) private var toolbarTop = false
     @Environment(AppModel.self) private var app
 
     var body: some View {
@@ -149,6 +150,16 @@ struct SettingsView: View {
                 Text("Berichten sorteren")
             } footer: {
                 Text("Met 'verder waar je was' opent een onderwerp weer bij het bericht waar je was gebleven. Via ⋯ ga je naar het begin of het nieuwste.")
+            }
+            Section {
+                Picker("Opmaakbalk", selection: $toolbarTop) {
+                    Text("Onderaan").tag(false)
+                    Text("Bovenaan").tag(true)
+                }
+            } header: {
+                Text("Berichtveld")
+            } footer: {
+                Text(toolbarTop ? "Bovenaan het scherm, boven het berichtveld." : "Direct boven het toetsenbord, bij je duim.")
             }
             Section {
                 Toggle("Threads kunnen verbergen", isOn: $hideTopics)

@@ -10,7 +10,7 @@ App voor [zeilersforum.nl](https://zeilersforum.nl) op iPhone en iPad. De Androi
 - Fotoviewer met vegen en zoomen
 - Inloggen (wachtwoord in de sleutelhanger), automatisch opnieuw inloggen als de sessie verlopen is
 - Reageren, citeren, nieuw onderwerp, eigen berichten bewerken en verwijderen
-- Opmaakbalk (vet, cursief, onderstrepen, doorhalen, citaat, link, lijsten, kleur, grootte, afbeelding, video, code, spoiler, centreren), de smileys van het forum, en een Voorbeeld dat het forum zelf opmaakt
+- Opmaakbalk (vet, cursief, onderstrepen, doorhalen, citaat, link, lijsten, kleur, grootte, afbeelding, video, code, spoiler, centreren), de smileys van het forum, en een Voorbeeld dat het forum zelf opmaakt. De opmaakbalk staat onderaan (boven het toetsenbord) of bovenaan: Instellingen → Berichtveld
 - Bijlagen: foto's (verkleind tot max. 1024 px), met "Invoegen" op de plek van de cursor, en bestanden van de typen die het forum toestaat (max. 6 per bericht)
 - Privéberichten: postvak in, verzonden, lezen, beantwoorden, nieuw bericht en verwijderen, met teller voor ongelezen berichten
 - Foto's in berichten: altijd laden, alleen via wifi, of pas na een tik
@@ -19,7 +19,6 @@ App voor [zeilersforum.nl](https://zeilersforum.nl) op iPhone en iPad. De Androi
 - Instelbaar app-icoon (twaalf varianten met de twee zeilen, dezelfde als op Android) via Instellingen → App-icoon
 - iPad: de berichten blijven op een leesbare breedte
 
-Nog niet overgenomen van Android: de keuze waar de opmaakbalk staat.
 
 ## Bouwen
 Nodig: een Mac met **Xcode** (16 of nieuwer) en [XcodeGen](https://github.com/yonaskolb/XcodeGen).

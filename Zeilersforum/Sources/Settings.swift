@@ -13,6 +13,8 @@ enum Settings {
     static let resumeNewestKey = "resumeNewest"
     /// Knop bij elke thread in de lijsten om hem te verbergen; verborgen threads weglaten.
     static let hideTopicsKey = "hideTopics"
+    /// Opmaakbalk bovenaan (boven het berichtveld) in plaats van onderaan (boven het toetsenbord).
+    static let editorToolbarTopKey = "editorToolbarTop"
 }
 
 /// Periode van "Recente discussies"; de waarde is wat de site in de keuzelijst gebruikt (sel=…).
