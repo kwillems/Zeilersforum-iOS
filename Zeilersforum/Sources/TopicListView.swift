@@ -319,7 +319,7 @@ struct ErrorView: View {
 
 /// Foutmelding in gewone woorden.
 func describe(_ error: Error) -> String {
-    if error is NotLoggedInError { return "Je bent niet ingelogd. Log in via het tabblad Mijn." }
+    if error is NotLoggedInError { return "Je bent niet ingelogd. Log in met de knop rechtsboven." }
     if let e = error as? URLError {
         switch e.code {
         case .notConnectedToInternet, .networkConnectionLost: return "Geen internetverbinding."

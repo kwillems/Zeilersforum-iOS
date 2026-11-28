@@ -55,23 +55,26 @@ struct RootView: View {
     @Environment(AppModel.self) private var app
     @State private var tab = Tab.recent
 
-    enum Tab: Hashable { case recent, forum, search, mine }
+    enum Tab: Hashable { case recent, forum, search, mine, messages }
 
     var body: some View {
         TabView(selection: $tab) {
-            TabStack { RecentView() }
+            TabStack { RecentView().accountAndSettingsButtons() }
                 .tabItem { Label("Recent", systemImage: "clock") }
                 .tag(Tab.recent)
-            TabStack { ForumIndexView() }
+            TabStack { ForumIndexView().accountAndSettingsButtons() }
                 .tabItem { Label("Forum", systemImage: "list.bullet.rectangle") }
                 .tag(Tab.forum)
-            TabStack { SearchView() }
+            TabStack { SearchView().accountAndSettingsButtons() }
                 .tabItem { Label("Zoeken", systemImage: "magnifyingglass") }
                 .tag(Tab.search)
-            TabStack { MineView() }
-                .tabItem { Label("Mijn", systemImage: "person.crop.circle") }
-                .badge(app.status.pmUnread ?? 0)
+            TabStack { MineView().accountAndSettingsButtons() }
+                .tabItem { Label("Mijn", systemImage: "person") }
                 .tag(Tab.mine)
+            TabStack { MessagesTab().accountAndSettingsButtons() }
+                .tabItem { Label("Berichten", systemImage: "envelope") }
+                .badge(app.status.pmUnread ?? 0)
+                .tag(Tab.messages)
         }
     }
 }

@@ -4,63 +4,110 @@ import UIKit
 #endif
 import ZeilersforumKit
 
-/// Tabblad Mijn: inloggen, je onderwerpen, privéberichten en instellingen.
+/// Tabblad Mijn: onderwerpen waaraan je hebt meegedaan of die je zelf bent gestart.
 struct MineView: View {
     @Environment(AppModel.self) private var app
-    @State private var showLogin = false
-    @State private var confirmLogout = false
+    @State private var started = false
 
     var body: some View {
-        List {
-            if app.status.loggedIn, let user = app.status.username {
-                Section {
-                    HStack(spacing: 12) {
-                        Avatar(url: app.status.avatar, size: 52)
-                        VStack(alignment: .leading) {
-                            Text(user).font(.title3.weight(.semibold))
-                            Text("Ingelogd").font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-                Section("Onderwerpen") {
-                    NavigationLink(value: Route.topicList(url: ForumClient.myPostedUrl, title: "Meegedaan", needsLogin: true)) {
-                        Label("Meegedaan", systemImage: "bubble.left.and.bubble.right")
-                    }
-                    NavigationLink(value: Route.topicList(url: ForumClient.myStartedUrl, title: "Zelf gestart", needsLogin: true)) {
-                        Label("Zelf gestart", systemImage: "flag")
-                    }
-                }
-                Section {
-                    NavigationLink(value: Route.messages) {
-                        Label("Privéberichten", systemImage: "envelope")
-                            .badge(app.status.pmUnread ?? 0)
-                    }
-                }
+        Group {
+            if app.status.username == nil {
+                LoginPrompt(text: "Log in om de onderwerpen te zien waaraan je hebt meegedaan of die je zelf bent gestart.")
             } else {
-                Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Niet ingelogd").font(.headline)
-                        Text("Log in om te reageren, onderwerpen te starten, privéberichten te lezen en het Clubhuis te zien.")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                        Button("Inloggen") { showLogin = true }.buttonStyle(.borderedProminent).padding(.top, 4)
+                TopicListView(url: started ? ForumClient.myStartedUrl : ForumClient.myPostedUrl,
+                              title: "Mijn", needsLogin: true)
+                    .id(started)
+                    .safeAreaInset(edge: .top) {
+                        Picker("Onderwerpen", selection: $started) {
+                            Text("Meegedaan").tag(false)
+                            Text("Zelf gestart").tag(true)
+                        }
+                        .pickerStyle(.segmented)
+                        .padding(.horizontal).padding(.vertical, 6)
+                        .background(.bar)
                     }
-                    .padding(.vertical, 6)
-                }
-            }
-            Section {
-                NavigationLink(value: Route.settings) { Label("Instellingen", systemImage: "gearshape") }
-                if app.status.username != nil {
-                    Button("Uitloggen", role: .destructive) { confirmLogout = true }
-                }
             }
         }
         .navigationTitle("Mijn")
+    }
+}
+
+/// Uitleg met een knop om in te loggen (voor tabbladen die alleen voor leden zijn).
+struct LoginPrompt: View {
+    let text: String
+    @State private var showLogin = false
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("Niet ingelogd", systemImage: "person.crop.circle.badge.questionmark")
+        } description: {
+            Text(text)
+        } actions: {
+            Button("Inloggen") { showLogin = true }.buttonStyle(.borderedProminent)
+        }
         .sheet(isPresented: $showLogin) { LoginView() }
-        .confirmationDialog("Uitloggen?", isPresented: $confirmLogout, titleVisibility: .visible) {
-            Button("Uitloggen", role: .destructive) { Task { await app.client.logout() } }
-        } message: { Text("Je gebruikersnaam en wachtwoord worden van dit toestel gewist.") }
-        .task { await app.client.ensureAvatar() }
+    }
+}
+
+/// Rechtsboven op elk tabblad, zoals in de Android-app: je avatar (inloggen of je account)
+/// en een tandwiel voor de instellingen.
+struct AccountAndSettingsButtons: ViewModifier {
+    @Environment(AppModel.self) private var app
+    @State private var showLogin = false
+    @State private var showSettings = false
+    @State private var confirmLogout = false
+
+    func body(content: Content) -> some View {
+        content
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) { account }
+                ToolbarItem(placement: .primaryAction) {
+                    Button { showSettings = true } label: { Label("Instellingen", systemImage: "gearshape") }
+                }
+            }
+            .sheet(isPresented: $showLogin) { LoginView() }
+            .sheet(isPresented: $showSettings) { SettingsSheet() }
+            .confirmationDialog("Uitloggen?", isPresented: $confirmLogout, titleVisibility: .visible) {
+                Button("Uitloggen", role: .destructive) { Task { await app.client.logout() } }
+            } message: { Text("Je gebruikersnaam en wachtwoord worden van dit toestel gewist.") }
+            .task { await app.client.ensureAvatar() }
+    }
+
+    @ViewBuilder private var account: some View {
+        if let user = app.status.username {
+            Menu {
+                Section("Ingelogd als \(user)") {
+                    Button("Uitloggen", role: .destructive) { confirmLogout = true }
+                }
+            } label: {
+                Avatar(url: app.status.avatar, size: 28)
+                    .overlay(Circle().stroke(Color.accentColor, lineWidth: 1.5))
+                    .accessibilityLabel("Account (\(user))")
+            }
+        } else {
+            Button { showLogin = true } label: { Label("Inloggen", systemImage: "person.crop.circle") }
+        }
+    }
+}
+
+extension View {
+    func accountAndSettingsButtons() -> some View { modifier(AccountAndSettingsButtons()) }
+}
+
+/// De instellingen als los venster (via het tandwiel).
+struct SettingsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            SettingsView()
+                .navigationDestination(for: Route.self) { route in
+                    if case .hiddenTopics = route { HiddenTopicsView() }
+                }
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) { Button("Klaar") { dismiss() } }
+                }
+        }
     }
 }
 

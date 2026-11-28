@@ -1,6 +1,20 @@
 import SwiftUI
 import ZeilersforumKit
 
+/// Tabblad Berichten: alleen voor leden.
+struct MessagesTab: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        if app.status.username == nil {
+            LoginPrompt(text: "Log in om je privéberichten te lezen en te versturen.")
+                .navigationTitle("Berichten")
+        } else {
+            MessagesView()
+        }
+    }
+}
+
 /// Privéberichten (uddeIM): postvak in en verzonden.
 struct MessagesView: View {
     @Environment(AppModel.self) private var app
