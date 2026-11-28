@@ -139,8 +139,7 @@ struct PmView: View {
                     BlocksView(blocks: m.blocks) { gallery = Gallery(urls: [$0], index: 0) }
                 }
                 .padding()
-                .frame(maxWidth: 820, alignment: .leading)
-                .frame(maxWidth: .infinity)
+                .readingColumn()
             }
         }
         .overlay {

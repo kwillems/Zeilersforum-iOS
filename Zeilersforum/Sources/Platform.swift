@@ -107,3 +107,37 @@ func imageFromData(_ data: Data) -> Image? {
     NSImage(data: data).map { Image(nsImage: $0) }
     #endif
 }
+
+/// Een prettige leeskolom op brede schermen (iPad): hooguit 660 punten breed, in het midden,
+/// met de letters twee stappen groter dan de tekstgrootte die in iOS is ingesteld.
+/// Zo komen er ongeveer 67 tekens op een regel. Op de iPhone verandert er niets.
+private struct ReadingColumn: ViewModifier {
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var wide: Bool { sizeClass == .regular }
+    #else
+    private var wide: Bool { true }
+    #endif
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    func body(content: Content) -> some View {
+        if wide {
+            content
+                .dynamicTypeSize(Self.larger(typeSize, steps: 2))
+                .frame(maxWidth: 660)
+                .frame(maxWidth: .infinity)
+        } else {
+            content.frame(maxWidth: .infinity)
+        }
+    }
+
+    static func larger(_ size: DynamicTypeSize, steps: Int) -> DynamicTypeSize {
+        let all = DynamicTypeSize.allCases
+        guard let i = all.firstIndex(of: size) else { return size }
+        return all[min(i + steps, all.count - 1)]
+    }
+}
+
+extension View {
+    func readingColumn() -> some View { modifier(ReadingColumn()) }
+}

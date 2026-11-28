@@ -93,8 +93,7 @@ struct TopicView: View {
                         footer
                     }
                 }
-                .frame(maxWidth: 820)
-                .frame(maxWidth: .infinity)
+                .readingColumn()
             }
             .onChange(of: scrollTarget) {
                 guard let t = scrollTarget else { return }
