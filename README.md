@@ -16,9 +16,10 @@ App voor [zeilersforum.nl](https://zeilersforum.nl) op iPhone en iPad. De Androi
 - Foto's in berichten: altijd laden, alleen via wifi, of pas na een tik
 - Threads verbergen: zet het aan onder Instellingen → Threads verbergen; dan staat er bij elke thread in Recent, de categorieën en Mijn een knop (doorgestreept oog, of naar links vegen) om die weg te halen, met "Ongedaan maken". Onder Instellingen zie je welke threads verborgen zijn en kun je ze weer tonen
 - Forumlinks in berichten openen in de app
+- Instelbaar app-icoon (twaalf varianten met de twee zeilen, dezelfde als op Android) via Instellingen → App-icoon
 - iPad: de berichten blijven op een leesbare breedte
 
-Nog niet overgenomen van Android: een keuze uit app-iconen en de keuze waar de opmaakbalk staat.
+Nog niet overgenomen van Android: de keuze waar de opmaakbalk staat.
 
 ## Bouwen
 Nodig: een Mac met **Xcode** (16 of nieuwer) en [XcodeGen](https://github.com/yonaskolb/XcodeGen).
@@ -74,6 +75,6 @@ Copyright © 2026 Koen Willems
 
 De code van deze app valt onder de [Mozilla Public License 2.0](LICENSE) (MPL-2.0). Je mag hem gebruiken, aanpassen en verspreiden, ook via de App Store. Wie bestanden van deze app aanpast en verspreidt, moet die aangepaste bestanden ook onder de MPL-2.0 en met broncode beschikbaar maken. De software wordt geleverd zonder enige garantie.
 
-Het app-icoon komt uit `art/iconen/icoon-e.svg` van de Android-app; de twee gestileerde zeilen daarin komen uit het logo van het forum. De naam **Zeilersforum**, het logo van het forum en de inhoud van [zeilersforum.nl](https://zeilersforum.nl) zijn van het forum en vallen niet onder de licentie.
+De app-iconen komen uit `art/iconen/` (dezelfde ontwerpen als in de Android-app) en worden gemaakt met `scripts/maak-iconen.sh`; de twee gestileerde zeilen daarin komen uit het logo van het forum. De naam **Zeilersforum**, het logo van het forum en de inhoud van [zeilersforum.nl](https://zeilersforum.nl) zijn van het forum en vallen niet onder de licentie.
 
 SwiftSoup valt onder de MIT-licentie.

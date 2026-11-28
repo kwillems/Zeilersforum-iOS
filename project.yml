@@ -31,6 +31,8 @@ targets:
         PRODUCT_NAME: Zeilersforum
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # De andere iconen (AppIcon-A, AppIcon-AB, …) kunnen in Instellingen gekozen worden.
+        ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: Zeilersforum

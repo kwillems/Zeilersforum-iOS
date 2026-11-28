@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 import ZeilersforumKit
 
 /// Tabblad Mijn: inloggen, je onderwerpen, privéberichten en instellingen.
@@ -159,6 +162,9 @@ struct SettingsView: View {
             } footer: {
                 Text("Met het doorgestreepte oog (of naar links vegen) haal je een thread weg uit Recent, de categorieën en Mijn. Uit: alles wordt weer getoond, maar de app onthoudt wat je verborg.")
             }
+            Section("App-icoon") {
+                AppIconPicker()
+            }
             Section("Foto's in berichten") {
                 Picker("Laden", selection: $imageRaw) {
                     ForEach(ImageMode.allCases) { Text($0.label).tag($0.rawValue) }
@@ -211,5 +217,93 @@ struct HiddenTopicsView: View {
         .confirmationDialog("Alle verborgen threads weer tonen?", isPresented: $confirmAll, titleVisibility: .visible) {
             Button("Alles tonen") { withAnimation { app.hidden.showAll() } }
         }
+    }
+}
+
+/// Het app-icoon kiezen (dezelfde twaalf varianten als in de Android-app; "Ballon" is standaard).
+/// De iconen worden gemaakt met scripts/maak-iconen.sh.
+enum AppIconChoice: String, CaseIterable, Identifiable {
+    case e = "E", ab = "AB", db = "DB", a = "A", b = "B", c = "C", d = "D", f = "F", n = "N", r = "R", o = "O", m = "M"
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .e: "Ballon"
+        case .ab: "Ballon licht"
+        case .db: "Ballon zee"
+        case .a: "Klassiek"
+        case .b: "Diepzee"
+        case .c: "Avond"
+        case .d: "Zee"
+        case .f: "Zeegroen"
+        case .n: "Nacht"
+        case .r: "Rood"
+        case .o: "Oranje"
+        case .m: "Mist"
+        }
+    }
+
+    /// Naam van het alternatieve icoon voor iOS; nil = het standaardicoon.
+    var iconName: String? { self == .e ? nil : "AppIcon-\(rawValue)" }
+    var preview: String { "Icoon-\(rawValue)" }
+}
+
+struct AppIconPicker: View {
+    @State private var current = AppIconChoice.e
+    @State private var error: String?
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 10)], spacing: 14) {
+            ForEach(AppIconChoice.allCases) { icon in
+                Button { choose(icon) } label: {
+                    VStack(spacing: 6) {
+                        Image(icon.preview)
+                            .resizable()
+                            .frame(width: 60, height: 60)
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .stroke(icon == current ? Color.accentColor : .clear, lineWidth: 3)
+                                    .padding(-4)
+                            )
+                        Text(icon.label)
+                            .font(.caption2)
+                            .foregroundStyle(icon == current ? Color.accentColor : .secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(icon.label)
+                .accessibilityAddTraits(icon == current ? .isSelected : [])
+            }
+        }
+        .padding(.vertical, 8)
+        .onAppear { current = currentIcon() }
+        .alert("Icoon niet gewijzigd", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button("OK") {}
+        } message: { Text(error ?? "") }
+    }
+
+    private func currentIcon() -> AppIconChoice {
+        #if os(iOS)
+        let name = UIApplication.shared.alternateIconName
+        return AppIconChoice.allCases.first { $0.iconName == name } ?? .e
+        #else
+        return .e
+        #endif
+    }
+
+    private func choose(_ icon: AppIconChoice) {
+        guard icon != current else { return }
+        #if os(iOS)
+        guard UIApplication.shared.supportsAlternateIcons else { error = "Dit toestel kan het icoon niet wijzigen."; return }
+        UIApplication.shared.setAlternateIconName(icon.iconName) { err in
+            Task { @MainActor in
+                if let err { error = err.localizedDescription } else { current = icon }
+            }
+        }
+        #else
+        current = icon
+        #endif
     }
 }
