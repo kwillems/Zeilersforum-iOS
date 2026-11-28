@@ -1,0 +1,66 @@
+#!/bin/sh
+# Bouwt de app, ondertekent hem met je eigen Apple Development-certificaat en zet hem op een
+# aangesloten iPhone of iPad. Nodig na 7 dagen met een gratis Apple ID (dan verloopt de ondertekening).
+#
+# Gebruik:  scripts/installeer-op-ipad.sh            (eerste aangesloten iPhone/iPad)
+#           scripts/installeer-op-ipad.sh "Naam"     (een bepaald toestel, op naam of UDID)
+#
+# Je team-ID wordt uit je certificaat gehaald en staat dus niet in de repo.
+set -e
+cd "$(dirname "$0")/.."
+
+# Team-ID: de OU van het Apple Development-certificaat in de sleutelhanger.
+TEAM=$(security find-certificate -a -c "Apple Development" -p 2>/dev/null \
+  | openssl x509 -noout -subject 2>/dev/null | sed -n 's/.*OU=\([A-Z0-9]*\).*/\1/p' | head -1)
+if [ -z "$TEAM" ]; then
+  echo "Geen Apple Development-certificaat gevonden."
+  echo "Zet je Apple ID in Xcode: Settings → Accounts, en maak daar een Apple Development-certificaat."
+  exit 1
+fi
+
+# Toestel: een echt (geen gesimuleerd) toestel dat verbonden is.
+JSON=$(mktemp)
+trap 'rm -f "$JSON"' EXIT
+xcrun devicectl list devices --json-output "$JSON" >/dev/null 2>&1
+DEVICE=$(python3 - "$JSON" "$1" <<'PY'
+import json, sys
+want = sys.argv[2] if len(sys.argv) > 2 else ""
+devs = json.load(open(sys.argv[1]))["result"]["devices"]
+for d in devs:
+    hw, props = d.get("hardwareProperties", {}), d.get("deviceProperties", {})
+    if hw.get("reality") != "physical":
+        continue
+    name, udid = props.get("name", ""), hw.get("udid", "")
+    if want and want not in (name, udid):
+        continue
+    print(f"{udid}\t{name}")
+    break
+PY
+)
+if [ -z "$DEVICE" ]; then
+  echo "Geen aangesloten iPhone of iPad gevonden${1:+ met de naam \"$1\"}."
+  echo "Sluit hem aan, ontgrendel hem en vertrouw deze Mac; zet Ontwikkelaarsmodus aan."
+  exit 1
+fi
+UDID=$(printf '%s' "$DEVICE" | cut -f1)
+NAME=$(printf '%s' "$DEVICE" | cut -f2)
+echo "Toestel: $NAME ($UDID), team $TEAM"
+
+[ -d Zeilersforum.xcodeproj ] || xcodegen
+
+echo "Bouwen…"
+xcodebuild -project Zeilersforum.xcodeproj -scheme Zeilersforum \
+  -destination "id=$UDID" -derivedDataPath build/DerivedData \
+  -allowProvisioningUpdates DEVELOPMENT_TEAM="$TEAM" -quiet build
+
+APP=build/DerivedData/Build/Products/Debug-iphoneos/Zeilersforum.app
+echo "Installeren…"
+xcrun devicectl device install app --device "$UDID" "$APP" >/dev/null
+
+echo "Starten…"
+if xcrun devicectl device process launch --device "$UDID" nl.kwillems.zeilersforum >/dev/null 2>&1; then
+  echo "Klaar: de app draait op $NAME."
+else
+  echo "Geïnstalleerd, maar starten lukte niet. Is het toestel vergrendeld, of moet je de"
+  echo "ontwikkelaar nog vertrouwen (Instellingen → Algemeen → VPN en apparaatbeheer)?"
+fi

@@ -30,6 +30,14 @@ open Zeilersforum.xcodeproj
 
 Kies in Xcode bij *Signing & Capabilities* je team, en daarna een simulator of je eigen iPhone. De app werkt vanaf iOS 17.
 
+Op je eigen iPhone of iPad zetten kan ook zonder Xcode te openen:
+
+```bash
+scripts/installeer-op-ipad.sh
+```
+
+Het script haalt je team-ID uit je Apple Development-certificaat, bouwt de app, en installeert en start hem op het aangesloten toestel. Met een gratis Apple ID werkt de app 7 dagen; daarna draai je het script opnieuw.
+
 - Bundle-ID `nl.kwillems.zeilersforum`
 - SwiftUI, iOS 17+, iPhone en iPad
 - [SwiftSoup](https://github.com/scinfu/SwiftSoup) (MIT) voor het lezen van de HTML, net als jsoup in de Android-app
