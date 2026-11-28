@@ -4,6 +4,7 @@ import ZeilersforumKit
 @main
 struct ZeilersforumApp: App {
     @State private var app = AppModel()
+    @AppStorage(Settings.themeModeKey) private var themeRaw = ThemeMode.system.rawValue
 
     init() {
         // Ruime cache voor foto's en avatars (AsyncImage gebruikt URLSession.shared).
@@ -16,6 +17,7 @@ struct ZeilersforumApp: App {
                 .detectWideScreen()
                 .environment(app)
                 .tint(.zfBlue)
+                .preferredColorScheme((ThemeMode(rawValue: themeRaw) ?? .system).colorScheme)
         }
     }
 }
@@ -116,7 +118,8 @@ struct TabStack<Root: View>: View {
 
 extension Color {
     /// Het blauw van het forum.
-    static let zfBlue = Color(red: 0.11, green: 0.36, blue: 0.62)
+    /// Het blauw van het forum; in donkere weergave lichter (AccentColor in Assets.xcassets).
+    static let zfBlue = Color("AccentColor")
 }
 
 extension EnvironmentValues {

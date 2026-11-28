@@ -30,6 +30,12 @@ struct TopicView: View {
     @State private var deleting: Post?
     @State private var actionError: String?
     @State private var started = false
+    @State private var showLogin = false
+    @AppStorage(Settings.imageModeKey) private var imageModeRaw = ImageMode.always.rawValue
+    /// Foto's die al vooruit zijn opgehaald.
+    @State private var prefetched = Set<String>()
+
+    private static let headerId = "kop"
 
     private var order: PostOrder { PostOrder(rawValue: orderRaw) ?? .oldestFirst }
     private var baseUrl: String { ForumParser.baseTopicUrl(url) }
@@ -57,7 +63,7 @@ struct TopicView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    header
+                    header.id(Self.headerId)
                     if let p = earlierPage {
                         Button { Task { await load(page: p, scrollToFirst: false) } } label: {
                             Label(order == .oldestFirst ? "Eerdere berichten (pagina \(p))" : "Nieuwere berichten (pagina \(p))",
@@ -78,7 +84,10 @@ struct TopicView: View {
                                  onDelete: { deleting = row.post },
                                  shareUrl: "\(ForumParser.pageUrl(baseUrl, page: row.page, perPage: perPage))#\(row.post.id)")
                             .id(row.post.id)
-                            .onAppear { remember(row.post, page: row.page) }
+                            .onAppear {
+                                remember(row.post, page: row.page)
+                                prefetchImages(after: row.post.id)
+                            }
                         Divider()
                     }
                     if let p = laterPage {
@@ -100,7 +109,13 @@ struct TopicView: View {
                 guard let t = scrollTarget else { return }
                 // Even wachten tot de lijst is opgebouwd.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                    proxy.scrollTo(t, anchor: .top)
+                    // Het eerste bericht: helemaal naar boven, met de categorie en "Leest mee" erboven in beeld
+                    // (zoals in de Android-app). Anders verdwijnt die kop onder de titelbalk.
+                    if t == rows.first?.post.id {
+                        proxy.scrollTo(Self.headerId, anchor: .top)
+                    } else {
+                        proxy.scrollTo(t, anchor: .top)
+                    }
                     scrollTarget = nil
                 }
             }
@@ -131,8 +146,21 @@ struct TopicView: View {
         .alert("Niet gelukt", isPresented: Binding(get: { actionError != nil }, set: { if !$0 { actionError = nil } })) {
             Button("OK") {}
         } message: { Text(actionError ?? "") }
+        .sheet(isPresented: $showLogin, onDismiss: { Task { await refresh() } }) { LoginView() }
         .safeAreaInset(edge: .bottom) {
-            if replyUrl != nil && app.status.loggedIn {
+            if replyUrl == nil && app.status.username == nil && !pages.isEmpty {
+                // Zoals in de Android-app: als gast een knop om in te loggen (daarna staat Reageer er).
+                HStack {
+                    Spacer()
+                    Button { showLogin = true } label: {
+                        Label("Inloggen om te reageren", systemImage: "person.crop.circle")
+                            .padding(.horizontal, 6).padding(.vertical, 4)
+                    }
+                    .buttonStyle(.bordered)
+                    .background(.regularMaterial, in: Capsule())
+                }
+                .padding(.horizontal).padding(.bottom, 8)
+            } else if replyUrl != nil && app.status.loggedIn {
                 HStack {
                     Spacer()
                     Button { compose = .reply(replyUrl: replyUrl!, title: topicTitle, quote: nil) } label: {
@@ -155,8 +183,7 @@ struct TopicView: View {
                 }
             }
             if let readers, !readers.isEmpty {
-                (Text("Wie leest er mee? ").fontWeight(.semibold) + Text(readers.map(\.name).joined(separator: ", ")))
-                    .font(.caption).foregroundStyle(.secondary)
+                ReadersLine(readers: readers)
             }
         }
         .padding(.horizontal).padding(.top, 8)
@@ -293,6 +320,40 @@ struct TopicView: View {
         }
     }
 
+    /// Zoals in de Android-app: de foto's van de volgende berichten alvast ophalen (5 berichten via wifi,
+    /// 2 via mobiel), zodat ze er meteen zijn. Alleen als foto's automatisch geladen mogen worden.
+    private func prefetchImages(after postId: String) {
+        let mode = ImageMode(rawValue: imageModeRaw) ?? .always
+        let wifi = app.network.onWifi
+        guard mode == .always || (mode == .wifiOnly && wifi) else { return }
+        let all = rows
+        guard let i = all.firstIndex(where: { $0.post.id == postId }) else { return }
+        let urls = all.dropFirst(i + 1).prefix(wifi ? 5 : 2).flatMap { Self.imageURLs($0.post) }
+            .filter { prefetched.insert($0).inserted }
+        for u in urls {
+            guard let url = URL(string: u) else { continue }
+            // Komt in URLCache.shared; daar haalt AsyncImage hem straks uit.
+            URLSession.shared.dataTask(with: url).resume()
+        }
+    }
+
+    /// De adressen die PostImage en AttachmentsView voor dit bericht laden.
+    private static func imageURLs(_ post: Post) -> [String] {
+        var out: [String] = []
+        func collect(_ blocks: [Block]) {
+            for b in blocks {
+                switch b {
+                case .image(let src, _): out.append(src)
+                case .quote(let q): collect(q)
+                default: break
+                }
+            }
+        }
+        collect(post.blocks)
+        out += post.attachments.filter(\.isImage).map { $0.thumb ?? $0.url }
+        return out
+    }
+
     private func remember(_ post: Post, page: Int) {
         ReadingPositions.set(baseUrl, post: post.id, page: page)
     }
@@ -397,5 +458,52 @@ struct PostView: View {
             t = String(t.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
         }
         return !t.isEmpty && t.caseInsensitiveCompare(topicTitle.trimmingCharacters(in: .whitespaces)) != .orderedSame
+    }
+}
+
+/// "Wie leest er mee?": de namen in de kleur van hun rol (zoals de legenda op de site), als link
+/// naar hun profiel. Een lange lijst eerst op twee regels, met een knop om alles te tonen.
+struct ReadersLine: View {
+    let readers: [OnlineMember]
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(text)
+                .font(.caption)
+                .lineLimit(expanded ? nil : 2)
+            if readers.count > 12 && !expanded {
+                Button("Toon alle \(readers.count)") { expanded = true }
+                    .font(.caption.weight(.semibold))
+            }
+        }
+    }
+
+    private var text: AttributedString {
+        var out = AttributedString("Leest mee: ")
+        out.foregroundColor = .secondary
+        out.inlinePresentationIntent = .stronglyEmphasized
+        for (i, m) in readers.enumerated() {
+            if i > 0 {
+                var sep = AttributedString(", ")
+                sep.foregroundColor = .secondary
+                out.append(sep)
+            }
+            var name = AttributedString(m.name)
+            name.foregroundColor = Self.color(m.role)
+            if let u = URL(string: m.profileUrl) { name.link = u }
+            out.append(name)
+        }
+        return out
+    }
+
+    static func color(_ role: MemberRole) -> Color {
+        switch role {
+        case .admin: Color(red: 0.83, green: 0.18, blue: 0.18)
+        case .globalModerator: Color(red: 0.48, green: 0.12, blue: 0.64)
+        case .moderator: Color(red: 0.18, green: 0.49, blue: 0.20)
+        case .banned: .secondary
+        case .user: .accentColor
+        }
     }
 }

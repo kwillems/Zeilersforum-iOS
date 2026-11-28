@@ -91,9 +91,14 @@ struct ComposeView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if form != nil { editor.readingTextSize().readingColumn() }
-                else if let loadError { ErrorView(message: loadError) { Task { await loadForm() } } }
-                else { ProgressView() }
+                if case .edit = kind, form == nil {
+                    // Bewerken: eerst de bestaande tekst ophalen (zoals in de Android-app).
+                    if let loadError { ErrorView(message: loadError) { Task { await loadForm() } } } else { ProgressView() }
+                } else {
+                    // Reageren, nieuw onderwerp, privébericht: meteen typen terwijl het formulier laadt.
+                    editor.readingTextSize().readingColumn()
+                        .safeAreaInset(edge: .top, spacing: 0) { formStatus }
+                }
             }
             .navigationTitle(kind.title)
             .inlineTitle()
@@ -124,7 +129,33 @@ struct ComposeView: View {
             .onChange(of: photoItems) { Task { await addPhotos() } }
         }
         .interactiveDismissDisabled(dirty)
-        .task { if form == nil { await loadForm() } }
+        .task {
+            guard form == nil else { return }
+            // Wat al bekend is meteen in het berichtveld, zodat je direct kunt beginnen.
+            switch kind {
+            case .reply(_, _, let quote): if let quote, value.text.isEmpty { value = EditorText(quote); original = quote }
+            case .pmNew(let to): if toName.isEmpty { toName = to ?? "" }
+            default: break
+            }
+            await loadForm()
+        }
+    }
+
+    /// Bovenaan het berichtveld zolang het formulier van het forum nog niet binnen is.
+    @ViewBuilder private var formStatus: some View {
+        if form == nil {
+            if let loadError {
+                HStack {
+                    Label(loadError, systemImage: "exclamationmark.triangle").font(.footnote)
+                    Spacer()
+                    Button("Opnieuw") { Task { await loadForm() } }.font(.footnote.weight(.semibold))
+                }
+                .padding(.horizontal).padding(.vertical, 8)
+                .background(.orange.opacity(0.15))
+            } else {
+                ProgressView().progressViewStyle(.linear).tint(.accentColor)
+            }
+        }
     }
 
     private var editor: some View {
@@ -213,8 +244,11 @@ struct ComposeView: View {
             case .reply(let url, let title, let quote):
                 let f = try await app.client.replyForm(url, topicTitle: title)
                 form = f
-                let start = (f.message.trimmed.isEmpty ? "" : f.message) + (quote ?? "")
-                value = EditorText(start); original = start
+                // Zet het forum zelf al tekst klaar en is er nog niet getypt, dan die ervoor.
+                if !f.message.trimmed.isEmpty && value.text == original {
+                    let start = f.message + (quote ?? "")
+                    value = EditorText(start); original = start
+                }
             case .newTopic(let url, _):
                 form = try await app.client.newTopicForm(url)
             case .edit(let url):
@@ -224,7 +258,7 @@ struct ComposeView: View {
                 value = EditorText(f.message); original = f.message
             case .pmNew(let to):
                 form = try await app.client.pmNewForm()
-                toName = to ?? ""
+                if toName.isEmpty { toName = to ?? "" }
             case .pmReply(let f, _, let quote):
                 form = f
                 value = EditorText(quote ?? ""); original = quote ?? ""

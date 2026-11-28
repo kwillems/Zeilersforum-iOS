@@ -110,6 +110,8 @@ struct Avatar: View {
             } else { placeholder }
         }
         .frame(width: size, height: size)
+        // Lichte ondergrond: veel avatars van het forum zijn een zwart silhouet op doorzichtig, onzichtbaar in het donker.
+        .background(Color(white: 0.85))
         .clipShape(Circle())
     }
 

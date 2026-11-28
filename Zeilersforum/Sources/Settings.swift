@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Network
 import Observation
 import ZeilersforumKit
@@ -15,6 +16,8 @@ enum Settings {
     static let hideTopicsKey = "hideTopics"
     /// Opmaakbalk bovenaan (boven het berichtveld) in plaats van onderaan (boven het toetsenbord).
     static let editorToolbarTopKey = "editorToolbarTop"
+    /// Weergave: "system" (iOS volgen), "light" of "dark".
+    static let themeModeKey = "themeMode"
 }
 
 /// Periode van "Recente discussies"; de waarde is wat de site in de keuzelijst gebruikt (sel=…).
@@ -136,5 +139,25 @@ final class HiddenTopics {
             return Item(id: id, title: d["title"] as? String ?? "", time: Date(timeIntervalSince1970: t))
         }.sorted { $0.time > $1.time }
         ids = Set(items.map(\.id))
+    }
+}
+
+/// Licht of donker, of zoals iOS is ingesteld.
+enum ThemeMode: String, CaseIterable, Identifiable {
+    case system, light, dark
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .system: "Systeem volgen"
+        case .light: "Licht"
+        case .dark: "Donker"
+        }
+    }
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
     }
 }

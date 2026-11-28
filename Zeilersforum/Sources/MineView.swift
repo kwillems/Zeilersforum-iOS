@@ -188,10 +188,25 @@ struct SettingsView: View {
     @AppStorage(Settings.resumeNewestKey) private var resumeNewest = false
     @AppStorage(Settings.hideTopicsKey) private var hideTopics = false
     @AppStorage(Settings.editorToolbarTopKey) private var toolbarTop = false
+    @AppStorage(Settings.recentPeriodKey) private var periodRaw = RecentPeriod.sinceLastVisit.rawValue
+    @AppStorage(Settings.themeModeKey) private var themeRaw = ThemeMode.system.rawValue
     @Environment(AppModel.self) private var app
+
+    private var period: RecentPeriod { RecentPeriod(rawValue: periodRaw) ?? .sinceLastVisit }
 
     var body: some View {
         Form {
+            Section {
+                Picker("Periode", selection: $periodRaw) {
+                    ForEach(RecentPeriod.allCases) { Text($0.label).tag($0.rawValue) }
+                }
+            } header: {
+                Text("Recente discussies")
+            } footer: {
+                Text(period == .sinceLastVisit ? "Sinds je laatste bezoek (standaard op de site)."
+                     : period == .all ? "Alle discussies, ook heel oude."
+                     : "Discussies van de afgelopen \(period.label.lowercased()).")
+            }
             Section {
                 Picker("Volgorde", selection: $orderRaw) {
                     ForEach(PostOrder.allCases) { Text($0.label).tag($0.rawValue) }
@@ -227,6 +242,13 @@ struct SettingsView: View {
             }
             Section("App-icoon") {
                 AppIconPicker()
+            }
+            Section("Weergave") {
+                Picker("Weergave", selection: $themeRaw) {
+                    ForEach(ThemeMode.allCases) { Text($0.label).tag($0.rawValue) }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
             }
             Section("Foto's in berichten") {
                 Picker("Laden", selection: $imageRaw) {
