@@ -202,6 +202,33 @@ section("Lijsten als losse punten") { _ in
     if case .text(let t) = p[5] { check(String(t.characters) == "Tot slot.", "tekst na lijst") } else { check(false, "tekst na lijst") }
 }
 
+section("Tabellen") { _ in
+    // Zoals het forum een tabel opmaakt (gezien in een bericht met [table]).
+    let html = """
+    <b>Vergelijking</b><br />
+    <table>
+    <tr><th>Eigenschap</th><th>Dyneema</th><th>RVS</th></tr>
+
+    <tr><td>Gewicht</td><td>Extreem <i>licht</i></td><td>Zwaarder</td></tr>
+
+    <tr><td>Prijs</td><td>Duurder</td><td>Voordeliger</td></tr>
+    </table>
+    <br />Daarna tekst.
+    """
+    let p = RichText.paragraphs(html)
+    check(p.count == 3, "3 stukken (kreeg \(p.count))")
+    guard p.count == 3 else { return }
+    if case .table(let rows, let header) = p[1] {
+        check(header, "koprij herkend")
+        check(rows.count == 3 && rows.allSatisfy { $0.count == 3 }, "3 rijen van 3 cellen")
+        check(String(rows[1][1].characters) == "Extreem licht", "cel met opmaak: \(String(rows[1][1].characters))")
+        check(rows[1][1].runs.contains { $0.inlinePresentationIntent == .emphasized }, "cursief in cel")
+        check(rows[0][0].runs.contains { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true }, "kop vet")
+    } else { check(false, "tweede stuk is een tabel") }
+    if case .text(let t) = p[2] { check(String(t.characters) == "Daarna tekst.", "tekst na tabel") } else { check(false, "tekst na tabel") }
+    check(RichText.plain(html).contains("Gewicht | Extreem licht | Zwaarder"), "platte tekst met |")
+}
+
 section("Opgemaakte tekst in echt onderwerp", "topic.html") { html in
     let p = try ForumParser.parseTopic(html, url: topicUrl)
     var n = 0

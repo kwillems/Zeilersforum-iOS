@@ -9,6 +9,8 @@ public enum RichParagraph: Equatable {
     case text(AttributedString)
     /// [marker] is "•" of "1." (leeg voor een vervolgalinea binnen een punt); [depth] = nesting (0 = bovenste lijst).
     case item(marker: String, depth: Int, text: AttributedString)
+    /// Een tabel: rijen met cellen. [header]: de eerste rij is een koprij (<th>).
+    case table(rows: [[AttributedString]], header: Bool)
 }
 
 /// Zet de (vereenvoudigde) HTML van een tekstblok om in opgemaakte tekst voor SwiftUI:
@@ -26,16 +28,28 @@ public enum RichText {
         return b.paragraphs
     }
 
-    /// Alles als één AttributedString (lijstpunten op eigen regels, zonder inspringen).
+    /// Alles als één AttributedString (lijstpunten op eigen regels, zonder inspringen; tabelcellen met " | ").
     public static func attributed(_ html: String) -> AttributedString {
+        joined(paragraphs(html))
+    }
+
+    fileprivate static func joined(_ paragraphs: [RichParagraph]) -> AttributedString {
         var out = AttributedString()
-        for (i, p) in paragraphs(html).enumerated() {
+        for (i, p) in paragraphs.enumerated() {
             if i > 0 { out.append(AttributedString("\n")) }
             switch p {
             case .text(let t): out.append(t)
             case .item(let marker, let depth, let t):
                 out.append(AttributedString(String(repeating: "    ", count: depth) + (marker.isEmpty ? "" : marker + " ")))
                 out.append(t)
+            case .table(let rows, _):
+                for (r, row) in rows.enumerated() {
+                    if r > 0 { out.append(AttributedString("\n")) }
+                    for (c, cell) in row.enumerated() {
+                        if c > 0 { out.append(AttributedString(" | ")) }
+                        out.append(cell)
+                    }
+                }
             }
         }
         return out
@@ -130,6 +144,17 @@ public enum RichText {
             if let size = sizeOf(e) { s.scale = size }
 
             switch tag {
+            case "table":
+                // Een tabel wordt een eigen stuk, met de cellen apart opgemaakt.
+                b.flush()
+                let rows = tableRows(e, s)
+                if !rows.isEmpty {
+                    let header = e.all("tr").first.map { tr in
+                        let cells = tr.children().array().filter { $0.tagName() == "td" || $0.tagName() == "th" }
+                        return !cells.isEmpty && cells.allSatisfy { $0.tagName() == "th" }
+                    } ?? false
+                    b.paragraphs.append(.table(rows: rows, header: header))
+                }
             case "ul", "ol":
                 // De lijst begint een nieuw stuk; tekst ervoor (ook van een bovenliggend punt) eerst afsluiten.
                 b.flush()
@@ -161,6 +186,22 @@ public enum RichText {
                 if isBlock { b.newline() }
                 if tag == "p" { b.current.append(AttributedString("\n")) }
             }
+        }
+    }
+
+    /// De rijen van een tabel; elke cel (td/th) apart opgemaakt. Lege rijen vallen weg.
+    private static func tableRows(_ table: Element, _ style: Style) -> [[AttributedString]] {
+        table.all("tr").compactMap { tr in
+            let cells = tr.children().array().filter { $0.tagName() == "td" || $0.tagName() == "th" }
+            let row: [AttributedString] = cells.map { cell in
+                let cb = Builder()
+                var s = style
+                if cell.tagName() == "th" { s.intent.insert(.stronglyEmphasized) }
+                walk(cell, cb, s)
+                cb.flush()
+                return joined(cb.paragraphs)
+            }
+            return row.allSatisfy { $0.characters.isEmpty } ? nil : row
         }
     }
 

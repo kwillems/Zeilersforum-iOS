@@ -183,6 +183,8 @@ struct RichTextView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.leading, CGFloat(depth) * indent)
+        case .table(let rows, let header):
+            TableView(rows: rows, header: header)
         }
     }
 
@@ -192,5 +194,37 @@ struct RichTextView: View {
         case (.item, .item): return 4
         default: return 8
         }
+    }
+}
+
+/// Een tabel uit een bericht: kolommen naast elkaar, lange cellen lopen door binnen hun kolom.
+/// De koprij vet, lijntjes tussen de rijen.
+struct TableView: View {
+    let rows: [[AttributedString]]
+    let header: Bool
+
+    private var columns: Int { rows.map(\.count).max() ?? 0 }
+
+    var body: some View {
+        Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 6) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { r, row in
+                if r > 0 {
+                    Divider().gridCellUnsizedAxes(.horizontal)
+                }
+                GridRow {
+                    ForEach(0..<columns, id: \.self) { c in
+                        Text(c < row.count ? row[c] : AttributedString(""))
+                            .font(.callout)
+                            .fontWeight(header && r == 0 ? .semibold : nil)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.secondary.opacity(0.25)))
     }
 }
