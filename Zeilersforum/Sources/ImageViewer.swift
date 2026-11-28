@@ -49,7 +49,8 @@ private struct ZoomableImage: View {
     @State private var lastOffset: CGSize = .zero
 
     var body: some View {
-        AsyncImage(url: URL(string: url)) { phase in
+        // Groot genoeg om in te zoomen; de foto's van het forum zijn meestal hooguit 1024 px.
+        RemoteImage(url: URL(string: url), maxPoints: 2000) { phase in
             switch phase {
             case .success(let img):
                 img.resizable().scaledToFit()
@@ -68,7 +69,7 @@ private struct ZoomableImage: View {
                     }
             case .failure:
                 Label("Foto niet geladen", systemImage: "photo.badge.exclamationmark").foregroundStyle(.white)
-            default:
+            case .empty:
                 ProgressView().tint(.white)
             }
         }

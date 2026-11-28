@@ -34,6 +34,7 @@ struct TopicView: View {
     @AppStorage(Settings.imageModeKey) private var imageModeRaw = ImageMode.always.rawValue
     /// Foto's die al vooruit zijn opgehaald.
     @State private var prefetched = Set<String>()
+    @Environment(\.displayScale) private var displayScale
 
     private static let headerId = "kop"
 
@@ -226,6 +227,9 @@ struct TopicView: View {
     // MARK: - Laden
 
     private func apply(_ p: TopicPage) {
+        // De opgemaakte tekst alvast buiten het tekenen berekenen; RichTextView pakt hem daarna zo uit het geheugen.
+        let blocks = p.posts.flatMap(\.blocks)
+        Task.detached(priority: .userInitiated) { RichText.prepare(blocks) }
         pages[p.page] = p
         if !p.title.isEmpty { topicTitle = p.title }
         totalPages = max(p.totalPages, p.page)
@@ -329,28 +333,28 @@ struct TopicView: View {
         let all = rows
         guard let i = all.firstIndex(where: { $0.post.id == postId }) else { return }
         let urls = all.dropFirst(i + 1).prefix(wifi ? 5 : 2).flatMap { Self.imageURLs($0.post) }
-            .filter { prefetched.insert($0).inserted }
-        for u in urls {
+            .filter { prefetched.insert($0.0).inserted }
+        for (u, points) in urls {
             guard let url = URL(string: u) else { continue }
-            // Komt in URLCache.shared; daar haalt AsyncImage hem straks uit.
-            URLSession.shared.dataTask(with: url).resume()
+            // Meteen verkleind uitgepakt, op de maat die PostImage straks vraagt.
+            ImagePipeline.shared.prefetch(url, maxPixels: Int((points * displayScale).rounded()))
         }
     }
 
-    /// De adressen die PostImage en AttachmentsView voor dit bericht laden.
-    private static func imageURLs(_ post: Post) -> [String] {
-        var out: [String] = []
+    /// De adressen die PostImage en AttachmentsView voor dit bericht laden, met de maat waarop.
+    private static func imageURLs(_ post: Post) -> [(String, CGFloat)] {
+        var out: [(String, CGFloat)] = []
         func collect(_ blocks: [Block]) {
             for b in blocks {
                 switch b {
-                case .image(let src, _): out.append(src)
+                case .image(let src, _): out.append((src, PostImage.maxPoints(forHeight: 420)))
                 case .quote(let q): collect(q)
                 default: break
                 }
             }
         }
         collect(post.blocks)
-        out += post.attachments.filter(\.isImage).map { $0.thumb ?? $0.url }
+        out += post.attachments.filter(\.isImage).map { ($0.thumb ?? $0.url, PostImage.maxPoints(forHeight: 96)) }
         return out
     }
 

@@ -52,6 +52,8 @@ struct BlocksView: View {
 struct PostImage: View {
     let src: String
     var maxHeight: CGFloat = 420
+    /// Hoe groot (in punten) de foto hooguit getoond wordt: een miniatuur, of de breedte van de leeskolom.
+    static func maxPoints(forHeight h: CGFloat) -> CGFloat { h <= 120 ? 200 : 720 }
     let onTap: () -> Void
 
     @Environment(AppModel.self) private var app
@@ -68,7 +70,7 @@ struct PostImage: View {
 
     var body: some View {
         if autoLoad || revealed {
-            AsyncImage(url: URL(string: src), transaction: Transaction(animation: .easeOut(duration: 0.15))) { phase in
+            RemoteImage(url: URL(string: src), maxPoints: Self.maxPoints(forHeight: maxHeight)) { phase in
                 switch phase {
                 case .success(let image):
                     image.resizable().scaledToFit()
@@ -80,7 +82,7 @@ struct PostImage: View {
                     Label("Foto niet geladen", systemImage: "photo.badge.exclamationmark")
                         .font(.caption).foregroundStyle(.secondary)
                         .onTapGesture(perform: onTap)
-                default:
+                case .empty:
                     RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.12))
                         .frame(height: 180)
                         .overlay(ProgressView())
@@ -106,7 +108,7 @@ struct Avatar: View {
     var body: some View {
         Group {
             if let url, let u = URL(string: url) {
-                AsyncImage(url: u) { img in img.resizable().scaledToFill() } placeholder: { placeholder }
+                RemoteImage(url: u, maxPoints: size) { img in img.resizable().scaledToFill() } placeholder: { placeholder }
             } else { placeholder }
         }
         .frame(width: size, height: size)

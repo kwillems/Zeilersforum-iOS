@@ -1,4 +1,5 @@
 import Foundation
+import SwiftSoup
 
 /// Een bijlage om te versturen. [key] koppelt een foto aan zijn [attachment:key] in de tekst;
 /// zonder key komt het bestand alleen als bijlage onder het bericht.
@@ -103,8 +104,9 @@ public actor ForumClient {
         statusContinuations.values.forEach { $0.yield(s) }
     }
 
-    private func track(_ html: String) {
-        let doc = parseDoc(html)
+    private func track(_ html: String) { track(parseDoc(html)) }
+
+    private func track(_ doc: Document) {
         let loggedIn = ForumParser.isLoggedIn(doc)
         let unread = loggedIn ? (ForumParser.pmUnread(doc) ?? status.pmUnread) : nil
         let avatar = loggedIn ? ForumParser.myAvatar(doc) : nil
@@ -205,10 +207,26 @@ public actor ForumClient {
         return c.string ?? url
     }
 
+    /// Een opgehaalde pagina: de HTML (om te bewaren) en de al doorgelezen versie (om uit te lezen).
+    /// Zo wordt elke pagina maar één keer doorgelezen (op een oude iPad ~20 ms per keer).
+    private struct FetchedPage {
+        let html: String
+        let doc: Document
+        var loggedIn: Bool { ForumParser.isLoggedIn(doc) }
+    }
+
     /// Een forumpagina (lijst, onderwerp, index, zoeken, formulier) als alleen het forumgedeelte.
     /// Ingelogd bouwt Joomla dan niet de hele website eromheen op: ~0,4 s in plaats van ~0,9 s.
-    private func forumPage(_ url: String) async throws -> String {
-        ForumParser.withoutComponent(try await getAsMember(Self.componentUrl(url)))
+    /// Is de sessie verlopen terwijl er inloggegevens zijn opgeslagen, dan eerst opnieuw inloggen.
+    private func forumPage(_ url: String) async throws -> FetchedPage {
+        let cu = Self.componentUrl(url)
+        func fetch() async throws -> FetchedPage {
+            let html = ForumParser.withoutComponent(try await get(cu))
+            return FetchedPage(html: html, doc: parseDoc(html, url))
+        }
+        let page = try await fetch()
+        if page.loggedIn || credentials.load() == nil { return page }
+        return try await tryAutoLogin() ? try await fetch() : page
     }
 
     /// GET als lid: is de sessie verlopen terwijl er inloggegevens zijn opgeslagen, dan eerst
@@ -222,11 +240,13 @@ public actor ForumClient {
     /// Een pagina waarvoor je ingelogd moet zijn; logt zo nodig eerst automatisch in.
     private func getLoggedIn(_ url: String) async throws -> String {
         var html = try await get(url)
-        if !ForumParser.isLoggedIn(html) {
+        var doc = parseDoc(html, url)
+        if !ForumParser.isLoggedIn(doc) {
             guard try await tryAutoLogin() else { throw NotLoggedInError() }
             html = try await get(url)
+            doc = parseDoc(html, url)
         }
-        track(html)
+        track(doc)
         return html
     }
 
@@ -264,11 +284,11 @@ public actor ForumClient {
     }
 
     private func fetchTopicList(_ url: String, needsLogin: Bool) async throws -> TopicsPage {
-        let html = try await forumPage(url)
-        if needsLogin && !ForumParser.isLoggedIn(html) { throw NotLoggedInError() }
-        track(html)
-        store(url, html)
-        return ForumParser.parseTopics(html, url: url)
+        let page = try await forumPage(url)
+        if needsLogin && !page.loggedIn { throw NotLoggedInError() }
+        track(page.doc)
+        store(url, page.html)
+        return ForumParser.parseTopics(page.doc, url: url)
     }
 
     public func cachedTopicList(_ baseUrl: String, page: Int, perPage: Int = 40) -> TopicsPage? {
@@ -277,10 +297,10 @@ public actor ForumClient {
     }
 
     public func forumIndex() async throws -> [Section] {
-        let html = try await forumPage(Self.indexUrl)
-        track(html)
-        store(Self.indexUrl, html)
-        return ForumParser.parseIndex(html, url: Self.indexUrl)
+        let page = try await forumPage(Self.indexUrl)
+        track(page.doc)
+        store(Self.indexUrl, page.html)
+        return ForumParser.parseIndex(page.doc, url: Self.indexUrl)
     }
 
     public func cachedForumIndex() -> [Section]? {
@@ -303,8 +323,7 @@ public actor ForumClient {
 
     public func search(query: String, titleOnly: Bool, user: String = "", page: Int, period: SearchPeriod) async throws -> SearchPage {
         let url = Self.searchUrl(query: query, titleOnly: titleOnly, user: user, page: page, period: period)
-        let html = try await forumPage(url)
-        return ForumParser.parseSearch(html, url: url)
+        return ForumParser.parseSearch(try await forumPage(url).doc, url: url)
     }
 
     // MARK: - Een onderwerp
@@ -322,12 +341,12 @@ public actor ForumClient {
     }
 
     private func fetchTopicPage(_ url: String) async throws -> TopicPage {
-        let html = try await forumPage(url)
-        let page = try ForumParser.parseTopic(html, url: url)
-        track(html)
+        let fetched = try await forumPage(url)
+        let page = try ForumParser.parseTopic(fetched.doc, url: url)
+        track(fetched.doc)
         if !page.posts.isEmpty {
-            store(url, html)
-            if page.page >= page.totalPages { store(lastPageKey(url), html) }
+            store(url, fetched.html)
+            if page.page >= page.totalPages { store(lastPageKey(url), fetched.html) }
         }
         return page
     }
@@ -497,7 +516,7 @@ public actor ForumClient {
     // zodat de meldingen van de site ("Bericht succesvol …") gewoon werken.
 
     public func replyForm(_ replyUrl: String, topicTitle: String) async throws -> PostForm {
-        try ForumParser.postForm(try await forumPage(replyUrl), url: replyUrl, fallbackSubject: topicTitle)
+        try ForumParser.postForm(try await forumPage(replyUrl).doc, url: replyUrl, fallbackSubject: topicTitle)
     }
 
     /// Plaatst een reactie. Foto's gaan mee als kattachment1, kattachment2, …
@@ -507,7 +526,7 @@ public actor ForumClient {
 
     /// Bewerkformulier van een eigen bericht (link "Bewerk"), met de huidige tekst.
     public func editForm(_ editUrl: String) async throws -> PostForm {
-        try ForumParser.postForm(try await forumPage(editUrl), url: editUrl, fallbackSubject: "")
+        try ForumParser.postForm(try await forumPage(editUrl).doc, url: editUrl, fallbackSubject: "")
     }
 
     /// Slaat een bewerkt bericht op. Nieuwe bijlagen komen erbij; bestaande blijven staan,
@@ -530,9 +549,9 @@ public actor ForumClient {
 
     /// Formulier voor een nieuw onderwerp, via de link "Nieuw onderwerp" van een categorie.
     public func newTopicForm(_ createUrl: String) async throws -> PostForm {
-        let html = try await forumPage(createUrl)
-        guard ForumParser.isLoggedIn(html) else { throw NotLoggedInError() }
-        return try ForumParser.postForm(html, url: createUrl, fallbackSubject: "")
+        let page = try await forumPage(createUrl)
+        guard page.loggedIn else { throw NotLoggedInError() }
+        return try ForumParser.postForm(page.doc, url: createUrl, fallbackSubject: "")
     }
 
     /// Start een nieuw onderwerp; geeft de URL van het nieuwe onderwerp terug (als bekend).

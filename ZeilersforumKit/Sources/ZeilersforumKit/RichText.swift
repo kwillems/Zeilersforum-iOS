@@ -17,8 +17,35 @@ public enum RichParagraph: Equatable {
 /// vet, cursief, onderstreept, doorgehaald, links, kleur, lijsten, koppen en code.
 public enum RichText {
 
-    /// De tekst als alinea's en lijstpunten.
+    /// Al berekende tekst, zodat een bericht niet bij elke keer tekenen opnieuw wordt omgezet.
+    private final class Box { let value: [RichParagraph]; init(_ v: [RichParagraph]) { value = v } }
+    nonisolated(unsafe) private static let cache: NSCache<NSString, Box> = {
+        let c = NSCache<NSString, Box>()
+        c.countLimit = 3000
+        return c
+    }()
+
+    /// De tekst als alinea's en lijstpunten (onthouden; NSCache mag vanaf elke thread).
     public static func paragraphs(_ html: String) -> [RichParagraph] {
+        let key = html as NSString
+        if let hit = cache.object(forKey: key) { return hit.value }
+        let value = makeParagraphs(html)
+        cache.setObject(Box(value), forKey: key)
+        return value
+    }
+
+    /// Alvast berekenen voor alle tekstblokken van een pagina (buiten het tekenen van het scherm).
+    public static func prepare(_ blocks: [Block]) {
+        for b in blocks {
+            switch b {
+            case .text(let h): _ = paragraphs(h)
+            case .quote(let q): prepare(q)
+            default: break
+            }
+        }
+    }
+
+    private static func makeParagraphs(_ html: String) -> [RichParagraph] {
         guard let doc = try? SwiftSoup.parseBodyFragment(html, ForumParser.base), let body = doc.body() else {
             return [.text(AttributedString(html))]
         }

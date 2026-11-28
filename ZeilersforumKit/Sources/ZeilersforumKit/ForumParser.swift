@@ -13,7 +13,10 @@ public enum ForumParser {
     private static let newCountRe = regex(#"\(\s*(\d+)\s+nieuw\s*\)"#, caseInsensitive: true)
 
     public static func parseTopics(_ html: String, url: String) -> TopicsPage {
-        let doc = parseDoc(html, url)
+        parseTopics(parseDoc(html, url), url: url)
+    }
+
+    static func parseTopics(_ doc: Document, url: String) -> TopicsPage {
         let rows = doc.all("table#kflattable tr").filter { $0.one("a.ktopic-title") != nil }
         let topics: [TopicSummary] = rows.compactMap { row in
             guard let titleLink = row.one("a.ktopic-title") else { return nil }
@@ -61,7 +64,10 @@ public enum ForumParser {
     // MARK: - Forumindex en categorieën
 
     public static func parseIndex(_ html: String, url: String) -> [Section] {
-        let doc = parseDoc(html, url)
+        parseIndex(parseDoc(html, url), url: url)
+    }
+
+    static func parseIndex(_ doc: Document, url: String) -> [Section] {
         return doc.all("div.kblock[class*=kcategories-]").compactMap { block in
             guard let head = block.one("div.kheader h1 a, div.kheader h2 a") else { return nil }
             let cats = categoryRows(block.all("table.kblocktable tr[id^=kcat]"))
@@ -98,7 +104,10 @@ public enum ForumParser {
     // MARK: - Zoeken
 
     public static func parseSearch(_ html: String, url: String) -> SearchPage {
-        let doc = parseDoc(html, url)
+        parseSearch(parseDoc(html, url), url: url)
+    }
+
+    static func parseSearch(_ doc: Document, url: String) -> SearchPage {
         let block = doc.one("div.ksearchresult")
         // Elk resultaat is een tabel met een kop (thead tr.ksth).
         let tables = (block?.all("table") ?? []).filter { t in
@@ -136,7 +145,10 @@ public enum ForumParser {
     // MARK: - Een onderwerp
 
     public static func parseTopic(_ html: String, url: String) throws -> TopicPage {
-        let doc = parseDoc(html, url)
+        try parseTopic(parseDoc(html, url), url: url)
+    }
+
+    static func parseTopic(_ doc: Document, url: String) throws -> TopicPage {
         let title = doc.one("div.kheader h1 span").map { $0.txt.removingPrefix("Onderwerp:").trimmed }
             ?? doc.one("span.kmsgtitle")?.txt ?? ""
 
@@ -565,12 +577,15 @@ public enum ForumParser {
     /// Het berichtformulier van Kunena (voor een reactie, een nieuw onderwerp of bewerken).
     /// Neemt verborgen velden en de gekozen waarden van keuzelijsten over.
     public static func postForm(_ html: String, url: String, fallbackSubject: String) throws -> PostForm {
-        let doc = parseDoc(html, url)
+        try postForm(parseDoc(html, url), url: url, fallbackSubject: fallbackSubject)
+    }
+
+    static func postForm(_ doc: Document, url: String, fallbackSubject: String) throws -> PostForm {
         guard let form = doc.one("form#postform, form[name=postform]")
             ?? doc.all("form").first(where: { $0.one("textarea[name=message]") != nil }) else {
             // Gast: inlogveld van de website, of (alleen forumgedeelte) "Welkom, Gasten" in het profielblok.
             if doc.one("input[name=passwd]") != nil || doc.one("div.k_guest") != nil { throw NotLoggedInError() }
-            throw ForumError(pageError(html) ?? "Formulier niet gevonden")
+            throw ForumError(pageError(doc) ?? "Formulier niet gevonden")
         }
         var fields: [(String, String)] = []
         func has(_ n: String) -> Bool { fields.contains { $0.0 == n } }
@@ -635,8 +650,10 @@ public enum ForumParser {
         return parseDoc(html).one("div.alert-error div.alert-message, div.alert-error")?.txt.nilIfBlank
     }
 
-    public static func pageError(_ html: String) -> String? {
-        parseDoc(html).one("div.alert-error div.alert-message, div.alert-error, div.alert-message")?.txt
+    public static func pageError(_ html: String) -> String? { pageError(parseDoc(html)) }
+
+    static func pageError(_ doc: Document) -> String? {
+        doc.one("div.alert-error div.alert-message, div.alert-error, div.alert-message")?.txt
     }
 
     // MARK: - Hulpfuncties

@@ -436,7 +436,7 @@ private struct AttachmentChip: View {
             Group {
                 if let thumbData, let img = imageFromData(thumbData) { img.resizable().scaledToFill() }
                 else if let thumbURL, let u = URL(string: thumbURL) {
-                    AsyncImage(url: u) { $0.resizable().scaledToFill() } placeholder: { Color.secondary.opacity(0.2) }
+                    RemoteImage(url: u, maxPoints: 56) { $0.resizable().scaledToFill() } placeholder: { Color.secondary.opacity(0.2) }
                 } else { Image(systemName: "doc").font(.title2).foregroundStyle(.secondary) }
             }
             .frame(width: 56, height: 56)
@@ -465,7 +465,7 @@ private struct SmileySheet: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 48))], spacing: 12) {
                 ForEach(smileys, id: \.code) { s in
                     Button { onPick(s.code) } label: {
-                        AsyncImage(url: URL(string: s.image)) { $0.resizable().scaledToFit() } placeholder: { Text(s.code).font(.caption2) }
+                        RemoteImage(url: URL(string: s.image), maxPoints: 30) { $0.resizable().scaledToFit() } placeholder: { Text(s.code).font(.caption2) }
                             .frame(width: 30, height: 30)
                             .frame(width: 48, height: 48)
                     }
