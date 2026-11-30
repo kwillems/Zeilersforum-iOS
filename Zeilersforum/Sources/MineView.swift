@@ -220,7 +220,12 @@ struct SettingsView: View {
             } header: {
                 Text("Berichten sorteren")
             } footer: {
-                Text("Met 'verder waar je was' opent een onderwerp weer bij het bericht waar je was gebleven. Via ⋯ ga je naar het begin of het nieuwste.")
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Met 'verder waar je was' opent een onderwerp weer bij het bericht waar je was gebleven. Met de pijlen linksonder ga je naar het begin of het einde.")
+                    if resumeOldest {
+                        Text("Zijn er bij oud → nieuw sinds je vorige bezoek nieuwe berichten, dan opent het onderwerp bij wat het eerst komt: waar je was gebleven, of het eerste nieuwe bericht. Verliet je het onderwerp halverwege, dan begin je dus waar je was en kom je vanzelf bij de nieuwe berichten (met het label Nieuw). Had je alles gelezen, dan begin je bij het eerste nieuwe bericht. Staat het uit, dan opent het onderwerp altijd bij het eerste nieuwe bericht.")
+                    }
+                }
             }
             Section {
                 Picker("Opmaakbalk", selection: $toolbarTop) {

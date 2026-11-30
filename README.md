@@ -5,7 +5,7 @@ App voor [zeilersforum.nl](https://zeilersforum.nl) op iPhone en iPad. De Androi
 ## Functies
 - Tabbladen **Recent** (Recente discussies, periode instelbaar), **Forum** (categorieën en subcategorieën), **Zoeken** (hele bericht of alleen titels; afgelopen jaar of alles) en **Mijn** (meegedaan, zelf gestart, privéberichten, instellingen)
 - Onderwerpen lezen met foto's, citaten, tabellen, smileys (als emoji), video-links en bijlagen; pagina's laden vanzelf bij tijdens het scrollen, omlaag én omhoog
-- Volgorde **oud → nieuw** of **nieuw → oud**, "verder waar je was gebleven", naar een bepaalde pagina, of met de pijlen linksonder in één keer naar het begin of het einde (ook bij heel lange onderwerpen)
+- Volgorde **oud → nieuw** of **nieuw → oud**, "verder waar je was gebleven", naar een bepaalde pagina, of met de pijlen linksonder in één keer naar het begin of het einde (ook bij heel lange onderwerpen). Zijn er nieuwe berichten, dan opent een onderwerp (bij oud → nieuw, met "verder waar je was" aan) bij wat het eerst komt: waar je was gebleven of het eerste nieuwe bericht
 - Nieuwe berichten: heeft een onderwerp nieuwe berichten, dan opent het (bij oud → nieuw) bij het eerste nieuwe bericht, en krijgen alle nieuwe berichten het label "Nieuw". Na het lezen verdwijnt "N nieuw" meteen uit de lijst
 - Na een sprong licht de kop van het bericht even op, met een labeltje dat zegt waarom: "Hier was je", "Eerste nieuwe", "Jouw bericht" of "Gelinkt bericht"
 - "Wie leest er mee?" bovenaan een onderwerp (als je bent ingelogd)

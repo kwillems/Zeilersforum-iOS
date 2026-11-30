@@ -48,6 +48,8 @@ struct TopicView: View {
     @State private var highlight: Highlight?
     /// Berichten met dit nummer of hoger zijn nieuw (sinds je vorige bezoek); nil = niet bekend.
     @State private var newFrom: Int?
+    /// Waar het eerste nieuwe bericht staat, zolang die pagina nog niet geladen is.
+    @State private var newAt: (page: Int, index: Int)?
     /// Of het einde van de lijst (de voettekst) in beeld is.
     @State private var footerVisible = false
     /// Niet helemaal bovenaan (vanaf iOS 18 gemeten aan de scrollpositie; daarvoor geschat met het bericht bovenaan).
@@ -73,12 +75,13 @@ struct TopicView: View {
     /// (eerst "waar is het eerste nieuwe" of "hoeveel pagina's", dan pas de pagina).
     /// nil: een link met ?start= of #bericht, of te weinig bekend; dan doet start() het zelf.
     struct OpenPlan {
-        enum Focus { case none, post(String), index(Int), newest }
+        /// .earliest: de leesplek of het bericht op die plek van de pagina, welke van de twee het eerst komt.
+        enum Focus { case none, post(String), index(Int), newest, earliest(post: String, index: Int) }
         let pageUrl: String
         let focus: Focus
         let label: String?
-        /// Het bericht waarop gefocust wordt is het eerste nieuwe (voor de labels "Nieuw").
-        var marksNew = false
+        /// Waar het eerste nieuwe bericht staat (pagina, plek op de pagina), voor de labels "Nieuw".
+        var newAt: (page: Int, index: Int)? = nil
     }
 
     static let postsPerPage = 25
@@ -97,8 +100,16 @@ struct TopicView: View {
             // "(N nieuw)" zijn de laatste N berichten: het eerste nieuwe staat op een uit te rekenen plek.
             guard let posts else { return nil }
             let index = max(0, posts - newCount)
-            return OpenPlan(pageUrl: page(index / postsPerPage + 1), focus: .index(index % postsPerPage),
-                            label: "Eerste nieuwe", marksNew: true)
+            let newPage = index / postsPerPage + 1, newIndex = index % postsPerPage
+            let newAt = (page: newPage, index: newIndex)
+            // Met "verder waar je was": open bij wat het eerst komt, je leesplek of het eerste nieuwe bericht.
+            // Verliet je het onderwerp halverwege, dan sla je zo niet over wat je nog niet had gelezen
+            // (het forum telt alleen berichten van na je vorige bezoek als nieuw).
+            if resume, let pos = ReadingPositions.get(url), pos.page <= newPage {
+                let focus: OpenPlan.Focus = pos.page < newPage ? .post(pos.post) : .earliest(post: pos.post, index: newIndex)
+                return OpenPlan(pageUrl: page(pos.page), focus: focus, label: "Hier was je", newAt: newAt)
+            }
+            return OpenPlan(pageUrl: page(newPage), focus: .index(newIndex), label: "Eerste nieuwe", newAt: newAt)
         }
         if resume, let pos = ReadingPositions.get(url) {
             return OpenPlan(pageUrl: page(pos.page), focus: .post(pos.post), label: "Hier was je")
@@ -448,6 +459,11 @@ struct TopicView: View {
         let blocks = p.posts.flatMap(\.blocks)
         Task.detached(priority: .userInitiated) { RichText.prepare(blocks) }
         pages[p.page] = p
+        // De pagina met het eerste nieuwe bericht is binnen: vanaf dat bericht krijgen ze het label "Nieuw".
+        if let n = newAt, n.page == p.page, newFrom == nil, let id = (p.posts.indices.contains(n.index) ? p.posts[n.index] : p.posts.last)?.id {
+            newFrom = Int(id)
+            newAt = nil
+        }
         if !p.title.isEmpty { topicTitle = p.title }
         totalPages = max(p.totalPages, p.page)
         perPage = p.perPage
@@ -514,9 +530,7 @@ struct TopicView: View {
             let u = plan.pageUrl
             let p = try await Task { try await client.topicPage(u) }.value
             pages = [:]
-            if plan.marksNew, case .index(let i) = plan.focus, let id = (p.posts.indices.contains(i) ? p.posts[i] : p.posts.last)?.id {
-                newFrom = Int(id)
-            }
+            newAt = plan.newAt
             apply(p)
             markRead(p)
             let focus: String?
@@ -525,11 +539,21 @@ struct TopicView: View {
             case .post(let id): focus = id
             case .index(let i): focus = (p.posts.indices.contains(i) ? p.posts[i] : p.posts.last)?.id
             case .newest: focus = p.posts.last?.id
+            case .earliest(let post, let i):
+                let firstNew = (p.posts.indices.contains(i) ? p.posts[i] : p.posts.last)?.id
+                if let firstNew, (Int(firstNew) ?? 0) < (Int(post) ?? 0) || !p.posts.contains(where: { $0.id == post }) {
+                    focus = firstNew
+                    if let f = focus { highlight = Highlight(post: f, label: "Eerste nieuwe") }
+                } else {
+                    focus = post
+                }
             }
             if let focus {
                 placeAt(focus)
                 scrollTarget = focus
-                if let label = plan.label, p.posts.contains(where: { $0.id == focus }) { highlight = Highlight(post: focus, label: label) }
+                if highlight?.post != focus, let label = plan.label, p.posts.contains(where: { $0.id == focus }) {
+                    highlight = Highlight(post: focus, label: label)
+                }
             }
             error = nil
         } catch {
