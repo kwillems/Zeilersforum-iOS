@@ -6,6 +6,8 @@ import ZeilersforumKit
 struct TopicView: View {
     let url: String
     let title: String
+    /// Aantal nieuwe berichten volgens de lijst waaruit je kwam; dan openen bij het eerste nieuwe bericht.
+    var newCount = 0
 
     @Environment(AppModel.self) private var app
     @AppStorage(Settings.postOrderKey) private var orderRaw = PostOrder.oldestFirst.rawValue
@@ -37,9 +39,32 @@ struct TopicView: View {
     /// Foto's die al vooruit zijn opgehaald.
     @State private var prefetched = Set<String>()
     @Environment(\.displayScale) private var displayScale
+    /// Bericht waar naartoe gesprongen is: de kop licht even op, met een labeltje dat zegt waarom.
+    @State private var highlight: Highlight?
+    /// Berichten met dit nummer of hoger zijn nieuw (sinds je vorige bezoek); nil = niet bekend.
+    @State private var newFrom: Int?
+    /// Of het einde van de lijst (de voettekst) in beeld is.
+    @State private var footerVisible = false
+    /// Houdt de lijst na "Naar het einde" even onderaan, terwijl foto's nog binnenkomen.
+    @State private var stayAtEndTask: Task<Void, Never>?
+    /// De volgende sprong (naar begin of einde) met een animatie, omdat hij kort is.
+    @State private var animateScroll = false
 
     private static let headerId = "kop"
     private static let earlierId = "eerder"
+    private static let footerId = "einde"
+
+    struct Highlight: Equatable {
+        let post: String
+        let label: String
+    }
+
+    /// De pagina waarmee een onderwerp begint bij nieuwe berichten (oud → nieuw): die van het eerste nieuwe bericht.
+    static func unreadPageUrl(_ target: String) -> String {
+        let base = ForumParser.baseTopicUrl(target)
+        let start = ForumParser.startOf(target)
+        return start > 0 ? "\(base)?start=\(start)" : base
+    }
 
     private var order: PostOrder { PostOrder(rawValue: orderRaw) ?? .oldestFirst }
     private var baseUrl: String { ForumParser.baseTopicUrl(url) }
@@ -90,7 +115,9 @@ struct TopicView: View {
                                  onQuote: { quote(row.post) },
                                  onEdit: { if let e = row.post.editUrl { compose = .edit(editUrl: e) } },
                                  onDelete: { deleting = row.post },
-                                 shareUrl: "\(ForumParser.pageUrl(baseUrl, page: row.page, perPage: perPage))#\(row.post.id)")
+                                 shareUrl: "\(ForumParser.pageUrl(baseUrl, page: row.page, perPage: perPage))#\(row.post.id)",
+                                 highlightLabel: highlight?.post == row.post.id ? highlight?.label : nil,
+                                 isNew: newFrom.map { from in (Int(row.post.id) ?? 0) >= from } ?? false)
                             .id(row.post.id)
                             .onAppear {
                                 remember(row.post, page: row.page)
@@ -110,6 +137,9 @@ struct TopicView: View {
                             }
                     } else if !pages.isEmpty {
                         footer
+                            .id(Self.footerId)
+                            .onAppear { footerVisible = true }
+                            .onDisappear { footerVisible = false }
                     }
                 }
                 .scrollTargetLayout()
@@ -118,20 +148,34 @@ struct TopicView: View {
             }
             // Houdt bij welk bericht bovenaan staat, en houdt dat op zijn plek als er erboven berichten bijkomen.
             .scrollPosition(id: $topId, anchor: .topLeading)
+            // Scrol je zelf, dan niet meer onderaan vasthouden.
+            .onUserScroll { stopStayingAtEnd() }
             .onChange(of: scrollTarget) {
                 guard let t = scrollTarget else { return }
+                let animated = animateScroll
+                animateScroll = false
                 // Even wachten tot de lijst is opgebouwd.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                    // Het eerste bericht: helemaal naar boven, met de categorie en "Leest mee" erboven in beeld
-                    // (zoals in de Android-app). Anders verdwijnt die kop onder de titelbalk.
-                    if t == rows.first?.post.id {
-                        proxy.scrollTo(Self.headerId, anchor: .topLeading)
-                    } else {
-                        proxy.scrollTo(t, anchor: .topLeading)
+                    withAnimation(animated ? .default : nil) {
+                        if t == Self.footerId {
+                            proxy.scrollTo(Self.footerId, anchor: .bottom)
+                        } else if t == Self.headerId || t == rows.first?.post.id {
+                            // Het eerste bericht: helemaal naar boven, met de categorie en "Leest mee" erboven in beeld
+                            // (zoals in de Android-app). Anders verdwijnt die kop onder de titelbalk.
+                            proxy.scrollTo(Self.headerId, anchor: .topLeading)
+                        } else {
+                            proxy.scrollTo(t, anchor: .topLeading)
+                        }
                     }
                     scrollTarget = nil
                 }
             }
+        }
+        // Na 5 seconden niet meer oplichten (ook niet bij terugscrollen); het labeltje is dan al vervaagd.
+        .task(id: highlight) {
+            guard highlight != nil else { return }
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            if !Task.isCancelled { highlight = nil }
         }
         .overlay {
             if pages.isEmpty {
@@ -161,31 +205,125 @@ struct TopicView: View {
         } message: { Text(actionError ?? "") }
         .sheet(isPresented: $showLogin, onDismiss: { Task { await refresh() } }) { LoginView() }
         .safeAreaInset(edge: .bottom) {
-            if replyUrl == nil && app.status.username == nil && !pages.isEmpty {
-                // Zoals in de Android-app: als gast een knop om in te loggen (daarna staat Reageer er).
-                HStack {
-                    Spacer()
-                    Button { showLogin = true } label: {
-                        Label("Inloggen om te reageren", systemImage: "person.crop.circle")
-                            .padding(.horizontal, 6).padding(.vertical, 4)
+            let guest = replyUrl == nil && app.status.username == nil
+            let canReply = replyUrl != nil && app.status.loggedIn
+            if !pages.isEmpty && (guest || canReply || showTop || showEnd) {
+                HStack(alignment: .bottom) {
+                    // Linksonder: in één keer naar het begin of het einde, ook bij heel lange onderwerpen.
+                    VStack(spacing: 8) {
+                        if showTop { jumpButton("chevron.up", "Naar het begin", action: goToTop) }
+                        if showEnd { jumpButton("chevron.down", "Naar het einde", action: goToEnd) }
                     }
-                    .buttonStyle(.bordered)
-                    .background(.regularMaterial, in: Capsule())
-                }
-                .padding(.horizontal).padding(.bottom, 8)
-            } else if replyUrl != nil && app.status.loggedIn {
-                HStack {
                     Spacer()
-                    Button { compose = .reply(replyUrl: replyUrl!, title: topicTitle, quote: nil) } label: {
-                        Label("Reageer", systemImage: "arrowshape.turn.up.left.fill")
-                            .padding(.horizontal, 6).padding(.vertical, 4)
+                    if guest {
+                        // Zoals in de Android-app: als gast een knop om in te loggen (daarna staat Reageer er).
+                        Button { showLogin = true } label: {
+                            Label("Inloggen om te reageren", systemImage: "person.crop.circle")
+                                .padding(.horizontal, 6).padding(.vertical, 4)
+                        }
+                        .buttonStyle(.bordered)
+                        .background(.regularMaterial, in: Capsule())
+                    } else if canReply {
+                        Button { compose = .reply(replyUrl: replyUrl!, title: topicTitle, quote: nil) } label: {
+                            Label("Reageer", systemImage: "arrowshape.turn.up.left.fill")
+                                .padding(.horizontal, 6).padding(.vertical, 4)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .shadow(radius: 3, y: 1)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .shadow(radius: 3, y: 1)
                 }
                 .padding(.horizontal).padding(.bottom, 8)
             }
         }
+    }
+
+    // MARK: - Naar begin en einde
+
+    /// Plek van het bericht bovenaan het scherm in de lijst (0 = bovenaan).
+    private var topIndex: Int {
+        guard let topId, topId != Self.headerId, topId != Self.earlierId else { return 0 }
+        return rows.firstIndex { $0.post.id == topId } ?? 0
+    }
+
+    /// Knop naar het begin: als je ver gescrold bent, of als het begin van het onderwerp nog niet geladen is.
+    private var showTop: Bool { topIndex > 4 || earlierPage != nil }
+    /// Knop naar het einde: zolang je daar nog niet bent (of het einde nog niet geladen is).
+    private var showEnd: Bool { laterPage != nil || !footerVisible }
+
+    private func jumpButton(_ icon: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.body.weight(.semibold))
+                .frame(width: 44, height: 44)
+                .background(.regularMaterial, in: Circle())
+                .shadow(color: .black.opacity(0.15), radius: 3, y: 1)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Color.zfBlue)
+        .accessibilityLabel(label)
+    }
+
+    /// "Naar het begin" (oud → nieuw) of "Naar het nieuwste" (nieuw → oud): het eerste bericht van de lijst.
+    private func goToTop() {
+        stopStayingAtEnd()
+        if earlierPage == nil {
+            // Het begin is al geladen: erheen scrollen (bij een lange weg in één keer).
+            animateScroll = topIndex <= 30
+            scrollTarget = Self.headerId
+        } else {
+            Task { if order == .oldestFirst { await jump(to: 1) } else { await jump(to: 0, newest: true) } }
+        }
+    }
+
+    /// Naar het einde van het onderwerp: bij oud → nieuw het nieuwste bericht, bij nieuw → oud het oudste.
+    private func goToEnd() {
+        if laterPage == nil {
+            // Het einde is al geladen: erheen scrollen (bij een lange weg in één keer).
+            animateScroll = rows.count - topIndex <= 30
+            scrollTarget = Self.footerId
+            stayAtEnd()
+        } else {
+            Task { await jumpToEnd() }
+        }
+    }
+
+    private func jumpToEnd() async {
+        loading = true
+        defer { loading = false }
+        let endPage = order == .oldestFirst ? totalPages : 1
+        do {
+            let p = try await app.client.topicPage(ForumParser.pageUrl(baseUrl, page: endPage, perPage: perPage))
+            pages = [:]
+            apply(p)
+            markRead(p)
+            scrollTarget = Self.footerId
+            stayAtEnd()
+        } catch {
+            actionError = describe(error)
+        }
+    }
+
+    /// Foto's die na de sprong nog binnenkomen, maken berichten hoger; daarom nog even onderaan blijven,
+    /// tot je zelf scrolt. Dat zelf scrollen ziet de app pas vanaf iOS 18; daarvoor maar één keer bijsturen.
+    private func stayAtEnd() {
+        stopStayingAtEnd()
+        let moments: [Double]
+        if #available(iOS 18.0, macOS 15.0, *) { moments = [0.4, 0.9, 1.6, 2.5, 3.5, 5] } else { moments = [0.5] }
+        stayAtEndTask = Task {
+            var waited = 0.0
+            for m in moments {
+                try? await Task.sleep(nanoseconds: UInt64((m - waited) * 1_000_000_000))
+                waited = m
+                if Task.isCancelled { return }
+                if scrollTarget == nil { scrollTarget = Self.footerId }
+            }
+            stayAtEndTask = nil
+        }
+    }
+
+    private func stopStayingAtEnd() {
+        stayAtEndTask?.cancel()
+        stayAtEndTask = nil
     }
 
     @ViewBuilder private var header: some View {
@@ -195,7 +333,8 @@ struct TopicView: View {
                     Label(forumName, systemImage: "folder").font(.subheadline)
                 }
             }
-            if let readers, !readers.isEmpty {
+            // "Wie leest er mee?" hoort bovenaan het onderwerp; pas tonen als de eerste pagina er is.
+            if let readers, !readers.isEmpty, earlierPage == nil {
                 ReadersLine(readers: readers)
             }
         }
@@ -240,7 +379,9 @@ struct TopicView: View {
 
     // MARK: - Laden
 
-    private func apply(_ p: TopicPage) {
+    /// [fresh]: net van het forum (niet de bewaarde versie).
+    private func apply(_ p: TopicPage, fresh: Bool = true) {
+        defer { if fresh { updateNewFrom() } }
         // De opgemaakte tekst alvast buiten het tekenen berekenen; RichTextView pakt hem daarna zo uit het geheugen.
         let blocks = p.posts.flatMap(\.blocks)
         Task.detached(priority: .userInitiated) { RichText.prepare(blocks) }
@@ -258,25 +399,53 @@ struct TopicView: View {
     private func start() async {
         error = nil
         if let posted = await app.client.takePosted(url) {
-            apply(posted.page); scrollTarget = posted.focusPost; return
+            apply(posted.page); scrollTarget = posted.focusPost
+            if let f = posted.focusPost { highlight = Highlight(post: f, label: "Jouw bericht") }
+            return
         }
         let anchor = url.after("#", fallback: "")
         let hasStart = url.contains("start=")
         if hasStart || !anchor.isEmpty {
             // Een link naar een bepaald bericht of een bepaalde pagina.
-            await load(url: url, focus: anchor.isEmpty ? nil : anchor)
-        } else if resumeEnabled, let pos = ReadingPositions.get(url) {
-            await load(url: ForumParser.pageUrl(baseUrl, page: pos.page, perPage: perPage), focus: pos.post)
+            await load(url: url, focus: anchor.isEmpty ? nil : anchor, label: "Gelinkt bericht")
+            return
+        }
+        // Nieuwe berichten bij oud → nieuw: openen bij het eerste nieuwe bericht (adres van het forum zelf).
+        // Bij nieuw → oud staan die al bovenaan; dan gewoon bovenaan beginnen. Geen melding: het label
+        // "Eerste nieuwe" en de labels "Nieuw" laten het zien.
+        if newCount > 0 && order == .oldestFirst, let target = await app.client.firstUnread(url) {
+            let first = target.after("#", fallback: "")
+            if let n = Int(first) {
+                newFrom = n
+                await load(url: Self.unreadPageUrl(target), focus: first, label: "Eerste nieuwe")
+                return
+            }
+        }
+        if resumeEnabled, let pos = ReadingPositions.get(url) {
+            await load(url: ForumParser.pageUrl(baseUrl, page: pos.page, perPage: perPage), focus: pos.post, label: "Hier was je")
         } else if order == .newestFirst {
             await jump(to: 0, newest: true)
         } else {
-            if let c = await app.client.cachedTopicPage(baseUrl) { apply(c) }
+            if let c = await app.client.cachedTopicPage(baseUrl) { apply(c, fresh: false) }
             await load(url: baseUrl, focus: nil)
         }
     }
 
-    /// Eén pagina ophalen en toevoegen.
-    private func load(url pageUrl: String, focus: String?) async {
+    /// Als lid geopend: het forum telt de berichten nu als gelezen, dus de lijsten laten "N nieuw" weg.
+    private func markRead(_ p: TopicPage) {
+        if p.loggedIn { app.markRead(ForumParser.topicId(baseUrl)) }
+    }
+
+    /// Nieuw → oud: de nieuwe berichten zijn de [newCount] nieuwste. Zodra die geladen zijn (vanaf de laatste
+    /// pagina), weet de app vanaf welk nummer ze "Nieuw" zijn.
+    private func updateNewFrom() {
+        guard newCount > 0, order == .newestFirst, newFrom == nil, pages[totalPages] != nil else { return }
+        let ids = pages.values.flatMap(\.posts).compactMap { Int($0.id) }.sorted(by: >)
+        if ids.count >= newCount { newFrom = ids[newCount - 1] }
+    }
+
+    /// Eén pagina ophalen en toevoegen. [label]: bij een sprong naar [focus] licht dat bericht op, met dit labeltje.
+    private func load(url pageUrl: String, focus: String?, label: String? = nil) async {
         loading = true
         defer { loading = false }
         do {
@@ -285,7 +454,11 @@ struct TopicView: View {
             let client = app.client
             let p = try await Task { try await client.topicPage(pageUrl) }.value
             apply(p)
-            if let focus { scrollTarget = focus }
+            markRead(p)
+            if let focus {
+                scrollTarget = focus
+                if let label, p.posts.contains(where: { $0.id == focus }) { highlight = Highlight(post: focus, label: label) }
+            }
             error = nil
         } catch {
             guard !isCancellation(error) else { return }
@@ -302,17 +475,20 @@ struct TopicView: View {
     private func jump(to page: Int, newest: Bool = false) async {
         loading = true
         defer { loading = false }
+        stopStayingAtEnd()
         do {
             var target = page
             if newest {
-                if pages.isEmpty, let c = await app.client.cachedLastTopicPage(baseUrl) { apply(c) }
+                if pages.isEmpty, let c = await app.client.cachedLastTopicPage(baseUrl) { apply(c, fresh: false) }
                 let first = try await app.client.topicPage(baseUrl)
+                markRead(first)
                 target = first.totalPages
                 if target <= 1 { pages = [:]; apply(first); scrollTarget = (order == .oldestFirst ? first.posts.last : first.posts.last)?.id; return }
             }
             let p = try await app.client.topicPage(ForumParser.pageUrl(baseUrl, page: target, perPage: perPage))
             pages = [:]
             apply(p)
+            markRead(p)
             // Oud → nieuw: naar het laatste bericht van de pagina; nieuw → oud staat het nieuwste al bovenaan.
             let focus = newest && order == .oldestFirst ? p.posts.last?.id : (order == .oldestFirst ? p.posts.first?.id : p.posts.last?.id)
             scrollTarget = focus
@@ -337,6 +513,7 @@ struct TopicView: View {
             if !adjacent { pages = [:] }
             apply(posted.page)
             scrollTarget = posted.focusPost
+            if let f = posted.focusPost { highlight = Highlight(post: f, label: "Jouw bericht") }
         } else {
             await refresh()
         }
@@ -353,9 +530,11 @@ struct TopicView: View {
 
     /// De pagina boven de getoonde laden (omhoog scrollen), zonder dat wat je leest verspringt.
     private func loadEarlier(_ page: Int) async {
-        // Eerst het openen afmaken (springen naar waar je was), anders laadt dit al voordat je iets doet.
-        while loading || scrollTarget != nil { try? await Task.sleep(nanoseconds: 100_000_000) }
-        guard pages[page] == nil, earlierPage == page else { return }
+        // Eerst het openen afmaken (springen naar waar je was, of onderaan blijven na "Naar het einde"),
+        // anders laadt dit al voordat je iets doet.
+        while loading || scrollTarget != nil || stayAtEndTask != nil { try? await Task.sleep(nanoseconds: 100_000_000) }
+        // Na een sprong (naar het einde) ben je misschien niet meer bovenaan; dan pas laden als je weer omhoog scrolt.
+        guard !Task.isCancelled, topIndex < 10, pages[page] == nil, earlierPage == page else { return }
         await load(page: page, scrollToFirst: false)
         // Het bericht dat bovenaan stond, daar laten staan (bovenaan gescrold: het eerste oude bericht).
         let oldFirst = rows.first { $0.page != page }?.post.id
@@ -466,9 +645,47 @@ struct PostView: View {
     let onEdit: () -> Void
     let onDelete: () -> Void
     let shareUrl: String
+    /// Hier ben je naartoe gesprongen: de kop licht even op, met dit labeltje ("Hier was je", "Eerste nieuwe", …).
+    var highlightLabel: String? = nil
+    /// Nieuw sinds je vorige bezoek: blijvend labeltje "Nieuw".
+    var isNew = false
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var glow = 0.0
+    @State private var shownLabel: String?
+    @State private var labelOpacity = 0.0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            header
+            if showsTitle {
+                Text(post.title).font(.subheadline.weight(.semibold))
+            }
+            BlocksView(blocks: post.blocks, onImage: onImage)
+            if !post.attachments.isEmpty {
+                AttachmentsView(attachments: post.attachments, onImage: onImage)
+            }
+        }
+        .padding()
+        .task(id: highlightLabel) { await flash() }
+    }
+
+    /// Oplichten: zachte achtergrond in de accentkleur achter de kop, die in anderhalve seconde vervaagt;
+    /// het labeltje is 4 seconden te lezen en vervaagt dan. Met "Beperk beweging" zonder animatie.
+    private func flash() async {
+        guard let label = highlightLabel else { return }
+        shownLabel = label
+        glow = 1
+        labelOpacity = 1
+        try? await Task.sleep(nanoseconds: reduceMotion ? 2_000_000_000 : 800_000_000)
+        guard !Task.isCancelled else { return }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 1.5)) { glow = 0 }
+        try? await Task.sleep(nanoseconds: reduceMotion ? 2_000_000_000 : 3_200_000_000)
+        guard !Task.isCancelled else { return }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.5)) { labelOpacity = 0 }
+    }
+
+    private var header: some View {
             HStack(alignment: .center, spacing: 10) {
                 Avatar(url: post.avatar, size: 40)
                     .overlay(alignment: .bottomTrailing) {
@@ -479,7 +696,16 @@ struct PostView: View {
                     Text([post.rank, post.dateAgo.isEmpty ? post.date : post.dateAgo].filter { !$0.isEmpty }.joined(separator: " · "))
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
-                Spacer()
+                Spacer(minLength: 4)
+                // Rechts naast de naam is ruimte, dus de kop wordt niet hoger. Het labeltje bij een sprong vervaagt,
+                // maar houdt zijn plek, zodat er bij het verdwijnen niets verspringt.
+                if isNew || shownLabel != nil {
+                    HStack(spacing: 6) {
+                        if let shownLabel { PostTag(text: shownLabel, filled: true).opacity(labelOpacity) }
+                        if isNew { PostTag(text: "Nieuw", filled: false) }
+                    }
+                    .fixedSize()
+                }
                 Menu {
                     if canReply { Button(action: onQuote) { Label("Citeer", systemImage: "quote.bubble") } }
                     Button { copyToClipboard(post.plainText) } label: { Label("Kopieer tekst", systemImage: "doc.on.doc") }
@@ -495,15 +721,13 @@ struct PostView: View {
                 }
                 .foregroundStyle(.secondary)
             }
-            if showsTitle {
-                Text(post.title).font(.subheadline.weight(.semibold))
+            .background {
+                if glow > 0 {
+                    RoundedRectangle(cornerRadius: 12)
+                        .fill(Color.zfBlue.opacity(0.3 * glow))
+                        .padding(-8)
+                }
             }
-            BlocksView(blocks: post.blocks, onImage: onImage)
-            if !post.attachments.isEmpty {
-                AttachmentsView(attachments: post.attachments, onImage: onImage)
-            }
-        }
-        .padding()
     }
 
     /// Alleen een eigen titel tonen, niet de titel van het onderwerp (met of zonder "Re:").
@@ -559,6 +783,37 @@ struct ReadersLine: View {
         case .moderator: Color(red: 0.18, green: 0.49, blue: 0.20)
         case .banned: .secondary
         case .user: .accentColor
+        }
+    }
+}
+
+/// Klein labeltje in de kop van een bericht ("Nieuw", "Hier was je", …), in de accentkleur.
+struct PostTag: View {
+    let text: String
+    let filled: Bool
+
+    var body: some View {
+        Text(text)
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .foregroundStyle(filled ? Color.white : Color.zfBlue)
+            .background {
+                if filled {
+                    RoundedRectangle(cornerRadius: 6).fill(Color.zfBlue)
+                } else {
+                    RoundedRectangle(cornerRadius: 6).stroke(Color.zfBlue, lineWidth: 1)
+                }
+            }
+    }
+}
+
+private extension View {
+    /// Als je zelf met je vinger scrolt (vanaf iOS 18; daarvoor ziet de app dat niet).
+    @ViewBuilder func onUserScroll(_ action: @escaping () -> Void) -> some View {
+        if #available(iOS 18.0, macOS 15.0, *) {
+            onScrollPhaseChange { _, phase in if phase == .interacting { action() } }
+        } else {
+            self
         }
     }
 }

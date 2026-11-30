@@ -351,6 +351,34 @@ public actor ForumClient {
         return page
     }
 
+    // MARK: - Eerste ongelezen bericht
+
+    private var unreadLookups: [String: (at: Date, task: Task<String?, Never>)] = [:]
+
+    /// Adres van het eerste ongelezen bericht van een onderwerp volgens het forum, zoals
+    /// "…/609339-x?start=925#1711013", of nil. Het forum stuurt ".../unread" daarnaartoe door; de app
+    /// vraagt alleen die doorverwijzing op (±0,2 s), niet de pagina zelf. Gedeeld tussen de tik en het scherm.
+    public func firstUnread(_ topicUrl: String) async -> String? {
+        let base = ForumParser.baseTopicUrl(topicUrl)
+        let now = Date()
+        unreadLookups = unreadLookups.filter { now.timeIntervalSince($0.value.at) < 20 }
+        if let t = unreadLookups[base]?.task { return await t.value }
+        let t = Task { await self.fetchFirstUnread(base) }
+        unreadLookups[base] = (now, t)
+        return await t.value
+    }
+
+    private func fetchFirstUnread(_ base: String) async -> String? {
+        guard let u = URL(string: base + "/unread"),
+              let (_, resp) = try? await session.data(for: URLRequest(url: u), delegate: NoRedirects()),
+              let http = resp as? HTTPURLResponse, (300..<400).contains(http.statusCode),
+              let location = http.value(forHTTPHeaderField: "Location"),
+              let target = URL(string: location, relativeTo: u)?.absoluteString
+        else { return nil }
+        let fixed = ForumParser.fixUrl(target)
+        return ForumParser.topicId(fixed) == ForumParser.topicId(base) ? fixed : nil
+    }
+
     public func cachedTopicPage(_ url: String) -> TopicPage? {
         cached(url).flatMap { try? ForumParser.parseTopic($0, url: url) }.flatMap { $0.posts.isEmpty ? nil : $0 }
     }
@@ -606,4 +634,10 @@ public actor ForumClient {
             Int(g[1]).flatMap { indexByKey[$0] }.map { "[attachment:\($0)]" } ?? g[0]
         }
     }
+}
+
+/// Volgt geen doorverwijzingen: de app wil alleen weten waar het forum naartoe zou sturen.
+private final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? { nil }
 }

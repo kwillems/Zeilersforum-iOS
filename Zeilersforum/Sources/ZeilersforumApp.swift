@@ -31,6 +31,11 @@ final class AppModel {
     let network = NetworkWatcher()
     /// Verborgen threads.
     let hidden = HiddenTopics()
+    /// Onderwerpen (id) die je als lid hebt geopend, met wanneer. Het forum telt de berichten daarin dan als
+    /// gelezen; de lijsten die al openstaan (Recent, categorie, Mijn) laten hun teller "N nieuw" daarom meteen weg.
+    private(set) var readAt: [String: Date] = [:]
+
+    func markRead(_ topicId: String) { readAt[topicId] = Date() }
 
     init() {
         let client = client
@@ -45,7 +50,8 @@ final class AppModel {
 
 /// Een scherm om naartoe te gaan binnen een tabblad.
 enum Route: Hashable {
-    case topic(url: String, title: String)
+    /// [newCount]: aantal nieuwe berichten volgens de lijst waaruit je kwam (dan openen bij het eerste nieuwe).
+    case topic(url: String, title: String, newCount: Int = 0)
     case category(url: String, name: String)
     case topicList(url: String, title: String, needsLogin: Bool)
     case messages
@@ -93,7 +99,7 @@ struct TabStack<Root: View>: View {
             root()
                 .navigationDestination(for: Route.self) { route in
                     switch route {
-                    case .topic(let url, let title): TopicView(url: url, title: title)
+                    case .topic(let url, let title, let newCount): TopicView(url: url, title: title, newCount: newCount)
                     case .category(let url, let name): TopicListView(url: url, title: name, isCategory: true)
                     case .topicList(let url, let title, let needsLogin): TopicListView(url: url, title: title, needsLogin: needsLogin)
                     case .messages: MessagesView()

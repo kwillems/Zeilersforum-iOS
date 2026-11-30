@@ -50,6 +50,8 @@ struct TopicListView: View {
     /// De laatst verborgen thread, voor "Ongedaan maken".
     @State private var justHidden: TopicSummary?
     @State private var undoTask: Task<Void, Never>?
+    /// Wanneer elk onderwerp in de lijst is opgehaald (om "N nieuw" weg te laten als je het daarna las).
+    @State private var fetchedAt: [String: Date] = [:]
 
     /// De onderwerpen zonder de verborgen threads (als verbergen aan staat).
     private var visibleTopics: [TopicSummary] {
@@ -70,9 +72,11 @@ struct TopicListView: View {
             }
             Section {
                 ForEach(visibleTopics) { t in
+                    let shown = withReadCount(t)
                     HStack(alignment: .center, spacing: 4) {
-                        NavButton(route: Route.topic(url: openUrl(t), title: t.title), before: { prefetchTopic(t) }, chevron: !hideEnabled) {
-                            TopicRow(topic: t, showCategory: !isCategory)
+                        NavButton(route: Route.topic(url: t.url, title: t.title, newCount: shown.newCount),
+                                  before: { prefetchTopic(shown) }, chevron: !hideEnabled) {
+                            TopicRow(topic: shown, showCategory: !isCategory)
                         }
                         if hideEnabled {
                             // Klein houden: de rij zelf blijft het tikdoel om het onderwerp te openen.
@@ -151,17 +155,35 @@ struct TopicListView: View {
         if visibleTopics.count < 15 { Task { await loadMore() } }
     }
 
-    /// Een onderwerp met nieuwe berichten opent bij de laatste pagina; anders vanaf het begin.
-    private func openUrl(_ t: TopicSummary) -> String { t.newCount > 0 ? t.lastPostUrl : t.url }
+    /// Net gelezen onderwerp (na het ophalen van deze lijst): teller "N nieuw" meteen weg, zonder de lijst
+    /// opnieuw op te halen.
+    private func withReadCount(_ t: TopicSummary) -> TopicSummary {
+        guard t.newCount > 0, let read = app.readAt[t.id], read > (fetchedAt[t.id] ?? .distantPast) else { return t }
+        var copy = t
+        copy.newCount = 0
+        return copy
+    }
 
+    /// Bij een tik alvast de pagina ophalen die het onderwerp als eerste laat zien (zelfde keuze als TopicView):
+    /// bij nieuwe berichten en oud → nieuw die van het eerste nieuwe bericht.
     private func prefetchTopic(_ t: TopicSummary) {
-        let u = openUrl(t)
-        Task { await app.client.prefetchTopicPage(u) }
+        let client = app.client
+        let oldestFirst = (PostOrder(rawValue: UserDefaults.standard.string(forKey: Settings.postOrderKey) ?? "") ?? .oldestFirst) == .oldestFirst
+        if t.newCount > 0 && oldestFirst {
+            Task {
+                if let target = await client.firstUnread(t.url) { await client.prefetchTopicPage(TopicView.unreadPageUrl(target)) }
+            }
+        } else {
+            Task { await client.prefetchTopicPage(t.url) }
+        }
     }
 
     private func prefetchList(_ u: String) { Task { await app.client.prefetchTopicList(u) } }
 
-    private func apply(_ p: TopicsPage, replace: Bool) {
+    /// [fresh]: net van het forum (niet de bewaarde versie); de tellers kloppen dan voor dat moment.
+    private func apply(_ p: TopicsPage, replace: Bool, fresh: Bool = true) {
+        let when = fresh ? Date() : .distantPast
+        for t in p.topics { fetchedAt[t.id] = when }
         if replace { topics = p.topics } else {
             let known = Set(topics.map(\.id))
             topics += p.topics.filter { !known.contains($0.id) }
@@ -174,7 +196,7 @@ struct TopicListView: View {
     }
 
     private func firstLoad() async {
-        if !needsLogin, let cached = await app.client.cachedTopicList(url, page: 1) { apply(cached, replace: true) }
+        if !needsLogin, let cached = await app.client.cachedTopicList(url, page: 1) { apply(cached, replace: true, fresh: false) }
         await reload()
     }
 
