@@ -36,6 +36,9 @@ struct TopicView: View {
     @State private var started = false
     /// Het bericht (of de kop) dat nu bovenaan in beeld staat.
     @State private var topId: String?
+    /// Leesplek die nog opgeslagen moet worden (pas als het scrollen tot rust is gekomen). Een gewoon object, geen
+    /// @State-waarden: wijzigen mag het scherm niet opnieuw laten opbouwen (dat hield een lus in stand).
+    @State private var topSaver = TopSaver()
     @State private var showLogin = false
     @AppStorage(Settings.imageModeKey) private var imageModeRaw = ImageMode.always.rawValue
     /// Foto's die al vooruit zijn opgehaald.
@@ -47,6 +50,8 @@ struct TopicView: View {
     @State private var newFrom: Int?
     /// Of het einde van de lijst (de voettekst) in beeld is.
     @State private var footerVisible = false
+    /// Niet helemaal bovenaan (vanaf iOS 18 gemeten aan de scrollpositie; daarvoor geschat met het bericht bovenaan).
+    @State private var awayFromTop: Bool?
     /// Houdt de lijst na "Naar het einde" even onderaan, terwijl foto's nog binnenkomen.
     @State private var stayAtEndTask: Task<Void, Never>?
     /// De volgende sprong (naar begin of einde) met een animatie, omdat hij kort is.
@@ -193,9 +198,11 @@ struct TopicView: View {
             // Houdt bij welk bericht bovenaan staat, en houdt dat op zijn plek als er erboven berichten bijkomen.
             .scrollPosition(id: $topId, anchor: .topLeading)
             // Waar je bent: het bericht bovenaan het scherm (niet een bericht dat al onder het scherm klaarstaat).
-            .onChange(of: topId) { rememberTop() }
+            .onChange(of: topId) { scheduleRememberTop() }
+            .onDisappear { saveTop() }
             // Scrol je zelf, dan niet meer onderaan vasthouden.
             .onUserScroll { stopStayingAtEnd() }
+            .onAwayFromTopChange { awayFromTop = $0 }
             .onChange(of: scrollTarget) {
                 guard let t = scrollTarget else { return }
                 let animated = animateScroll
@@ -251,16 +258,24 @@ struct TopicView: View {
             Button("OK") {}
         } message: { Text(actionError ?? "") }
         .sheet(isPresented: $showLogin, onDismiss: { Task { await refresh() } }) { LoginView() }
+        // Linksonder: in één keer naar het begin of het einde, ook bij heel lange onderwerpen. Als zwevende laag,
+        // niet in de balk hieronder: die knoppen hangen af van de scrollpositie, en als ze de ruimte onderaan
+        // veranderen schuift de lijst, verandert het bericht bovenaan, en daarmee weer de knoppen. Op een grens
+        // (bijv. een leesplek vlak voor het einde) ging dat eindeloos rond en liep de app vast.
+        .overlay(alignment: .bottomLeading) {
+            if !pages.isEmpty && (showTop || showEnd) {
+                VStack(spacing: 8) {
+                    if showTop { jumpButton("chevron.up", "Naar het begin", action: goToTop) }
+                    if showEnd { jumpButton("chevron.down", "Naar het einde", action: goToEnd) }
+                }
+                .padding(.leading).padding(.bottom, 8)
+            }
+        }
         .safeAreaInset(edge: .bottom) {
             let guest = replyUrl == nil && app.status.username == nil
             let canReply = replyUrl != nil && app.status.loggedIn
-            if !pages.isEmpty && (guest || canReply || showTop || showEnd) {
+            if !pages.isEmpty && (guest || canReply) {
                 HStack(alignment: .bottom) {
-                    // Linksonder: in één keer naar het begin of het einde, ook bij heel lange onderwerpen.
-                    VStack(spacing: 8) {
-                        if showTop { jumpButton("chevron.up", "Naar het begin", action: goToTop) }
-                        if showEnd { jumpButton("chevron.down", "Naar het einde", action: goToEnd) }
-                    }
                     Spacer()
                     if guest {
                         // Zoals in de Android-app: als gast een knop om in te loggen (daarna staat Reageer er).
@@ -292,8 +307,8 @@ struct TopicView: View {
         return rows.firstIndex { $0.post.id == topId } ?? 0
     }
 
-    /// Knop naar het begin: als je ver gescrold bent, of als het begin van het onderwerp nog niet geladen is.
-    private var showTop: Bool { topIndex > 4 || earlierPage != nil }
+    /// Knop naar het begin: zodra je niet helemaal bovenaan bent, of als het begin van het onderwerp nog niet geladen is.
+    private var showTop: Bool { earlierPage != nil || (awayFromTop ?? (topIndex > 0)) }
     /// Knop naar het einde: zolang je daar nog niet bent (of het einde nog niet geladen is).
     private var showEnd: Bool { laterPage != nil || !footerVisible }
 
@@ -683,11 +698,17 @@ struct TopicView: View {
 
     /// Het bericht dat bovenaan in beeld staat onthouden, voor "verder waar je was".
     /// Niet tijdens het openen (dan springt de app nog naar zijn plek). Staat de kop bovenaan, dan het eerste bericht.
-    private func rememberTop() {
+    /// Opslaan gebeurt pas 0,8 s nadat het scrollen tot rust is gekomen (en bij het verlaten), en alleen als de
+    /// plek echt anders is: elke tussenstand opslaan liet het scherm steeds opnieuw opbouwen, en bij een plek
+    /// vlak voor het einde (die niet bovenaan kan staan) bleef dat rondgaan tot iOS de app stopte.
+    private func scheduleRememberTop() {
         guard scrollTarget == nil, let topId, !rows.isEmpty else { return }
         let row = (topId == Self.headerId || topId == Self.earlierId) ? rows.first : rows.first { $0.post.id == topId }
-        if let row { ReadingPositions.set(baseUrl, post: row.post.id, page: row.page) }
+        guard let row else { return }
+        topSaver.schedule(url: baseUrl, post: row.post.id, page: row.page)
     }
+
+    private func saveTop() { topSaver.saveNow() }
 
     // MARK: - Acties
 
@@ -906,11 +927,49 @@ struct PostTag: View {
 
 private extension View {
     /// Als je zelf met je vinger scrolt (vanaf iOS 18; daarvoor ziet de app dat niet).
+    /// Meldt of de lijst een stuk omlaag gescrold is (meer dan 60 punten), alleen bij een verandering daarvan.
+    @ViewBuilder func onAwayFromTopChange(_ action: @escaping (Bool) -> Void) -> some View {
+        if #available(iOS 18.0, macOS 15.0, *) {
+            onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 60 } action: { _, away in action(away) }
+        } else {
+            self
+        }
+    }
+
     @ViewBuilder func onUserScroll(_ action: @escaping () -> Void) -> some View {
         if #available(iOS 18.0, macOS 15.0, *) {
             onScrollPhaseChange { _, phase in if phase == .interacting { action() } }
         } else {
             self
         }
+    }
+}
+
+/// Slaat de leesplek op, 0,8 s nadat het scrollen tot rust is gekomen (of meteen bij het verlaten), en alleen als
+/// die echt anders is. Elke tussenstand opslaan liet het scherm steeds opnieuw opbouwen; bij een plek vlak voor
+/// het einde (die niet bovenaan kan staan) bleef dat rondgaan tot iOS de app stopte.
+@MainActor
+final class TopSaver {
+    private var pending: (url: String, post: String, page: Int)?
+    private var task: Task<Void, Never>?
+    private var saved: String?
+
+    func schedule(url: String, post: String, page: Int) {
+        pending = (url, post, page)
+        task?.cancel()
+        task = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            if !Task.isCancelled { self?.saveNow() }
+        }
+    }
+
+    func saveNow() {
+        task?.cancel()
+        task = nil
+        guard let p = pending else { return }
+        pending = nil
+        guard p.post != saved else { return }
+        saved = p.post
+        ReadingPositions.set(p.url, post: p.post, page: p.page)
     }
 }
