@@ -51,7 +51,8 @@ final class AppModel {
 /// Een scherm om naartoe te gaan binnen een tabblad.
 enum Route: Hashable {
     /// [newCount]: aantal nieuwe berichten volgens de lijst waaruit je kwam (dan openen bij het eerste nieuwe).
-    case topic(url: String, title: String, newCount: Int = 0)
+    /// [replies]: aantal reacties uit de lijst (als bekend), om meteen de goede pagina te kunnen openen.
+    case topic(url: String, title: String, newCount: Int = 0, replies: Int? = nil)
     case category(url: String, name: String)
     case topicList(url: String, title: String, needsLogin: Bool)
     case messages
@@ -99,7 +100,7 @@ struct TabStack<Root: View>: View {
             root()
                 .navigationDestination(for: Route.self) { route in
                     switch route {
-                    case .topic(let url, let title, let newCount): TopicView(url: url, title: title, newCount: newCount)
+                    case .topic(let url, let title, let newCount, let replies): TopicView(url: url, title: title, newCount: newCount, replies: replies)
                     case .category(let url, let name): TopicListView(url: url, title: name, isCategory: true)
                     case .topicList(let url, let title, let needsLogin): TopicListView(url: url, title: title, needsLogin: needsLogin)
                     case .messages: MessagesView()

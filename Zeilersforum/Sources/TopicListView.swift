@@ -74,7 +74,7 @@ struct TopicListView: View {
                 ForEach(visibleTopics) { t in
                     let shown = withReadCount(t)
                     HStack(alignment: .center, spacing: 4) {
-                        NavButton(route: Route.topic(url: t.url, title: t.title, newCount: shown.newCount),
+                        NavButton(route: Route.topic(url: t.url, title: t.title, newCount: shown.newCount, replies: shown.replies),
                                   before: { prefetchTopic(shown) }, chevron: !hideEnabled) {
                             TopicRow(topic: shown, showCategory: !isCategory)
                         }
@@ -168,6 +168,12 @@ struct TopicListView: View {
     /// bij nieuwe berichten en oud → nieuw die van het eerste nieuwe bericht.
     private func prefetchTopic(_ t: TopicSummary) {
         let client = app.client
+        // Weet de app al welke pagina het onderwerp opent, dan precies die (één verzoek, en het vooruit ophalen telt).
+        if let plan = TopicView.openPlan(url: t.url, newCount: t.newCount, replies: t.replies) {
+            let u = plan.pageUrl
+            Task { await client.prefetchTopicPage(u) }
+            return
+        }
         let oldestFirst = (PostOrder(rawValue: UserDefaults.standard.string(forKey: Settings.postOrderKey) ?? "") ?? .oldestFirst) == .oldestFirst
         if t.newCount > 0 && oldestFirst {
             Task {

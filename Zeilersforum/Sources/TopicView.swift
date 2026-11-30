@@ -8,6 +8,8 @@ struct TopicView: View {
     let title: String
     /// Aantal nieuwe berichten volgens de lijst waaruit je kwam; dan openen bij het eerste nieuwe bericht.
     var newCount = 0
+    /// Aantal reacties volgens de lijst (nil = onbekend, bijv. bij een link of zoekresultaat).
+    var replies: Int? = nil
 
     @Environment(AppModel.self) private var app
     @AppStorage(Settings.postOrderKey) private var orderRaw = PostOrder.oldestFirst.rawValue
@@ -60,6 +62,49 @@ struct TopicView: View {
     }
 
     /// De pagina waarmee een onderwerp begint bij nieuwe berichten (oud → nieuw): die van het eerste nieuwe bericht.
+    /// Welke pagina een onderwerp als eerste laat zien, en bij welk bericht. Dezelfde keuze maakt de lijst
+    /// bij een tik (vooruit ophalen), zodat dat ophalen niet voor niets is. Met het aantal reacties uit de lijst
+    /// kan de pagina meteen worden uitgerekend: één verzoek aan het forum in plaats van twee na elkaar
+    /// (eerst "waar is het eerste nieuwe" of "hoeveel pagina's", dan pas de pagina).
+    /// nil: een link met ?start= of #bericht, of te weinig bekend; dan doet start() het zelf.
+    struct OpenPlan {
+        enum Focus { case none, post(String), index(Int), newest }
+        let pageUrl: String
+        let focus: Focus
+        let label: String?
+        /// Het bericht waarop gefocust wordt is het eerste nieuwe (voor de labels "Nieuw").
+        var marksNew = false
+    }
+
+    static let postsPerPage = 25
+
+    static func openPlan(url: String, newCount: Int, replies: Int?) -> OpenPlan? {
+        guard !url.contains("start="), !url.contains("#") else { return nil }
+        let base = ForumParser.baseTopicUrl(url)
+        let d = UserDefaults.standard
+        let order = PostOrder(rawValue: d.string(forKey: Settings.postOrderKey) ?? "") ?? .oldestFirst
+        let resume = order == .oldestFirst ? (d.object(forKey: Settings.resumeOldestKey) as? Bool ?? true)
+                                           : (d.object(forKey: Settings.resumeNewestKey) as? Bool ?? false)
+        let posts = replies.map { $0 + 1 }
+        func page(_ p: Int) -> String { ForumParser.pageUrl(base, page: p, perPage: postsPerPage) }
+
+        if newCount > 0 && order == .oldestFirst {
+            // "(N nieuw)" zijn de laatste N berichten: het eerste nieuwe staat op een uit te rekenen plek.
+            guard let posts else { return nil }
+            let index = max(0, posts - newCount)
+            return OpenPlan(pageUrl: page(index / postsPerPage + 1), focus: .index(index % postsPerPage),
+                            label: "Eerste nieuwe", marksNew: true)
+        }
+        if resume, let pos = ReadingPositions.get(url) {
+            return OpenPlan(pageUrl: page(pos.page), focus: .post(pos.post), label: "Hier was je")
+        }
+        if order == .newestFirst {
+            guard let posts else { return nil }
+            return OpenPlan(pageUrl: page(max(1, (posts - 1) / postsPerPage + 1)), focus: .newest, label: nil)
+        }
+        return OpenPlan(pageUrl: base, focus: .none, label: nil)
+    }
+
     static func unreadPageUrl(_ target: String) -> String {
         let base = ForumParser.baseTopicUrl(target)
         let start = ForumParser.startOf(target)
@@ -410,6 +455,10 @@ struct TopicView: View {
             await load(url: url, focus: anchor.isEmpty ? nil : anchor, label: "Gelinkt bericht")
             return
         }
+        if let plan = Self.openPlan(url: url, newCount: newCount, replies: replies) {
+            await open(plan)
+            return
+        }
         // Nieuwe berichten bij oud → nieuw: openen bij het eerste nieuwe bericht (adres van het forum zelf).
         // Bij nieuw → oud staan die al bovenaan; dan gewoon bovenaan beginnen. Geen melding: het label
         // "Eerste nieuwe" en de labels "Nieuw" laten het zien.
@@ -428,6 +477,40 @@ struct TopicView: View {
         } else {
             if let c = await app.client.cachedTopicPage(baseUrl) { apply(c, fresh: false) }
             await load(url: baseUrl, focus: nil)
+        }
+    }
+
+    /// Een onderwerp openen volgens [plan]: eerst de bewaarde versie van die pagina (meteen te zien),
+    /// dan de nieuwe, en daarna naar het juiste bericht.
+    private func open(_ plan: OpenPlan) async {
+        if pages.isEmpty, let c = await app.client.cachedTopicPage(plan.pageUrl) { apply(c, fresh: false) }
+        loading = true
+        defer { loading = false }
+        do {
+            let client = app.client
+            let u = plan.pageUrl
+            let p = try await Task { try await client.topicPage(u) }.value
+            pages = [:]
+            if plan.marksNew, case .index(let i) = plan.focus, let id = (p.posts.indices.contains(i) ? p.posts[i] : p.posts.last)?.id {
+                newFrom = Int(id)
+            }
+            apply(p)
+            markRead(p)
+            let focus: String?
+            switch plan.focus {
+            case .none: focus = nil
+            case .post(let id): focus = id
+            case .index(let i): focus = (p.posts.indices.contains(i) ? p.posts[i] : p.posts.last)?.id
+            case .newest: focus = p.posts.last?.id
+            }
+            if let focus {
+                scrollTarget = focus
+                if let label = plan.label, p.posts.contains(where: { $0.id == focus }) { highlight = Highlight(post: focus, label: label) }
+            }
+            error = nil
+        } catch {
+            guard !isCancellation(error) else { return }
+            if pages.isEmpty { self.error = describe(error) } else { actionError = describe(error) }
         }
     }
 
