@@ -463,6 +463,18 @@ public actor ForumClient {
         if let user = status.username, status.avatar == nil, status.loggedIn { await lookupAvatar(user) }
     }
 
+    /// Hoeveel ruimte de bewaarde forumpagina's innemen (bytes).
+    public func savedPagesSize() -> Int { cache?.size ?? 0 }
+
+    /// Bewaarde forumpagina's en wat al vooruit is opgehaald weggooien. Je blijft ingelogd.
+    public func clearSavedPages() {
+        cache?.clear()
+        listPrefetch = [:]
+        topicPrefetch = [:]
+        pmPrefetch = [:]
+        unreadLookups = [:]
+    }
+
     public func logout() {
         cookies.clear()
         cache?.clear()

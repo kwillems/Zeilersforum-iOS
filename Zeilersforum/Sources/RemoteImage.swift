@@ -19,6 +19,9 @@ final class ImagePipeline: @unchecked Sendable {
 
     private static func key(_ url: URL, _ maxPixels: Int) -> String { "\(maxPixels)|\(url.absoluteString)" }
 
+    /// Alle uitgepakte foto's uit het geheugen halen (bij "Cache legen").
+    func clear() { cache.removeAllObjects() }
+
     /// Al uitgepakt? Dan meteen, zonder te wachten (geen knipperen bij terugscrollen).
     func cached(_ url: URL, maxPixels: Int) -> CGImage? {
         cache.object(forKey: Self.key(url, maxPixels) as NSString)?.image

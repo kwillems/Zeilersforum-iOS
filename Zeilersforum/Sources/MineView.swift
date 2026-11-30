@@ -191,6 +191,10 @@ struct SettingsView: View {
     @AppStorage(Settings.recentPeriodKey) private var periodRaw = RecentPeriod.sinceLastVisit.rawValue
     @AppStorage(Settings.themeModeKey) private var themeRaw = ThemeMode.system.rawValue
     @Environment(AppModel.self) private var app
+    /// Ruimte die de cache inneemt (bytes); nil = nog aan het tellen.
+    @State private var cacheSize: Int?
+    @State private var clearing = false
+    @State private var cleared = false
 
     private var period: RecentPeriod { RecentPeriod(rawValue: periodRaw) ?? .sinceLastVisit }
 
@@ -255,6 +259,16 @@ struct SettingsView: View {
                     ForEach(ImageMode.allCases) { Text($0.label).tag($0.rawValue) }
                 }
             }
+            Section {
+                LabeledContent("Bewaard", value: cacheSize.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? "…")
+                Button("Cache legen") { Task { await clearCache() } }
+                    .disabled(clearing)
+            } header: {
+                Text("Cache")
+            } footer: {
+                Text(cleared ? "De cache is geleegd. Pagina's en foto's worden opnieuw van het forum gehaald."
+                     : "Opgehaalde forumpagina's en foto's, zodat ze meteen te zien zijn. Legen wist alleen die; je blijft ingelogd en je instellingen blijven staan.")
+            }
             Section("Over") {
                 LabeledContent("Versie", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–")
                 Link("zeilersforum.nl", destination: URL(string: "https://zeilersforum.nl")!)
@@ -264,6 +278,34 @@ struct SettingsView: View {
         }
         .readingTextSize()
         .navigationTitle("Instellingen")
+        .task { await measureCache() }
+    }
+
+    /// Bewaarde forumpagina's plus de foto's en avatars op schijf. Die laatste geteld in de map zelf:
+    /// URLCache.currentDiskUsage loopt na legen nog een tijd achter.
+    private func measureCache() async {
+        let pages = await app.client.savedPagesSize()
+        let images = await Task.detached { Self.folderSize(FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]) }.value
+        cacheSize = pages + images
+    }
+
+    private static func folderSize(_ url: URL) -> Int {
+        let files = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.totalFileAllocatedSizeKey])
+        var total = 0
+        while let f = files?.nextObject() as? URL {
+            total += (try? f.resourceValues(forKeys: [.totalFileAllocatedSizeKey]).totalFileAllocatedSize) ?? 0
+        }
+        return total
+    }
+
+    private func clearCache() async {
+        clearing = true
+        await app.client.clearSavedPages()
+        URLCache.shared.removeAllCachedResponses()
+        ImagePipeline.shared.clear()
+        await measureCache()
+        clearing = false
+        cleared = true
     }
 }
 
