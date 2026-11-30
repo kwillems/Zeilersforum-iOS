@@ -205,9 +205,10 @@ struct TopicView: View {
                     withAnimation(animated ? .default : nil) {
                         if t == Self.footerId {
                             proxy.scrollTo(Self.footerId, anchor: .bottom)
-                        } else if t == Self.headerId || t == rows.first?.post.id {
-                            // Het eerste bericht: helemaal naar boven, met de categorie en "Leest mee" erboven in beeld
-                            // (zoals in de Android-app). Anders verdwijnt die kop onder de titelbalk.
+                        } else if t == Self.headerId || isTopicStart(t) {
+                            // Het allereerste bericht: helemaal naar boven, met de categorie en "Leest mee" erboven in beeld
+                            // (zoals in de Android-app). Anders verdwijnt die kop onder de titelbalk. Bij het eerste bericht
+                            // van een latere pagina niet: dan zou het laadregeltje van de pagina erboven in beeld komen.
                             proxy.scrollTo(Self.headerId, anchor: .topLeading)
                         } else {
                             proxy.scrollTo(t, anchor: .topLeading)
@@ -481,6 +482,12 @@ struct TopicView: View {
         }
     }
 
+    /// Is dit het allereerste bericht van het onderwerp (er staat geen pagina meer boven)?
+    private func isTopicStart(_ id: String) -> Bool { id == rows.first?.post.id && earlierPage == nil }
+
+    /// Meteen op de goede plek tekenen (via de scrollpositie), in plaats van eerst bovenaan en dan te springen.
+    private func placeAt(_ id: String) { topId = isTopicStart(id) ? Self.headerId : id }
+
     /// Een onderwerp openen volgens [plan]: eerst de bewaarde versie van die pagina (meteen te zien),
     /// dan de nieuwe, en daarna naar het juiste bericht.
     private func open(_ plan: OpenPlan) async {
@@ -505,6 +512,7 @@ struct TopicView: View {
             case .newest: focus = p.posts.last?.id
             }
             if let focus {
+                placeAt(focus)
                 scrollTarget = focus
                 if let label = plan.label, p.posts.contains(where: { $0.id == focus }) { highlight = Highlight(post: focus, label: label) }
             }
@@ -540,6 +548,7 @@ struct TopicView: View {
             apply(p)
             markRead(p)
             if let focus {
+                placeAt(focus)
                 scrollTarget = focus
                 if let label, p.posts.contains(where: { $0.id == focus }) { highlight = Highlight(post: focus, label: label) }
             }
