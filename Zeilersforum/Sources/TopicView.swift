@@ -165,7 +165,6 @@ struct TopicView: View {
                                  isNew: newFrom.map { from in (Int(row.post.id) ?? 0) >= from } ?? false)
                             .id(row.post.id)
                             .onAppear {
-                                remember(row.post, page: row.page)
                                 prefetchImages(after: row.post.id)
                                 loadAhead(from: row.post.id)
                                 loadAheadUp(from: row.post.id)
@@ -193,6 +192,8 @@ struct TopicView: View {
             }
             // Houdt bij welk bericht bovenaan staat, en houdt dat op zijn plek als er erboven berichten bijkomen.
             .scrollPosition(id: $topId, anchor: .topLeading)
+            // Waar je bent: het bericht bovenaan het scherm (niet een bericht dat al onder het scherm klaarstaat).
+            .onChange(of: topId) { rememberTop() }
             // Scrol je zelf, dan niet meer onderaan vasthouden.
             .onUserScroll { stopStayingAtEnd() }
             .onChange(of: scrollTarget) {
@@ -671,8 +672,12 @@ struct TopicView: View {
         return out
     }
 
-    private func remember(_ post: Post, page: Int) {
-        ReadingPositions.set(baseUrl, post: post.id, page: page)
+    /// Het bericht dat bovenaan in beeld staat onthouden, voor "verder waar je was".
+    /// Niet tijdens het openen (dan springt de app nog naar zijn plek). Staat de kop bovenaan, dan het eerste bericht.
+    private func rememberTop() {
+        guard scrollTarget == nil, let topId, !rows.isEmpty else { return }
+        let row = (topId == Self.headerId || topId == Self.earlierId) ? rows.first : rows.first { $0.post.id == topId }
+        if let row { ReadingPositions.set(baseUrl, post: row.post.id, page: row.page) }
     }
 
     // MARK: - Acties
