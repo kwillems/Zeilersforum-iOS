@@ -86,6 +86,7 @@ struct RootView: View {
                 .badge(app.status.pmUnread ?? 0)
                 .tag(Tab.messages)
         }
+        .tabBarAtBottom()
     }
 }
 
@@ -111,6 +112,7 @@ struct TabStack<Root: View>: View {
                 }
         }
         .readingWidth()
+        .restoringSizeClass()
         .environment(\.navigate, { path.append($0) })
         .environment(\.openURL, OpenURLAction { url in
             let s = url.absoluteString

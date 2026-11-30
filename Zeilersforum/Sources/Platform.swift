@@ -175,3 +175,45 @@ extension View {
         frame(maxWidth: ReadingLayout.columnWidth).frame(maxWidth: .infinity)
     }
 }
+
+/// De tabbladbalk ook op de iPad onderaan, zoals op de iPhone en in de Android-app. iPadOS zet hem bij een
+/// breed scherm bovenin; met een smalle omgeving voor de TabView zelf komt hij onderaan. De tabbladen zelf
+/// krijgen hun eigen (brede) omgeving terug, zodat de leeskolom en de rest gewoon blijven werken.
+private struct TabBarAtBottom: ViewModifier {
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    #endif
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content
+            .environment(\.restoredSizeClass, sizeClass)
+            .environment(\.horizontalSizeClass, .compact)
+        #else
+        content
+        #endif
+    }
+}
+
+extension EnvironmentValues {
+    /// De echte breedte-klasse van het scherm, voor de tabbladen onder een TabView met tabbladbalk onderaan.
+    @Entry var restoredSizeClass: UserInterfaceSizeClass? = nil
+}
+
+extension View {
+    func tabBarAtBottom() -> some View { modifier(TabBarAtBottom()) }
+
+    /// In een tabblad: de echte breedte-klasse terugzetten (zie TabBarAtBottom).
+    func restoringSizeClass() -> some View { modifier(RestoreSizeClass()) }
+}
+
+private struct RestoreSizeClass: ViewModifier {
+    @Environment(\.restoredSizeClass) private var restored
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        if let restored { content.environment(\.horizontalSizeClass, restored) } else { content }
+        #else
+        content
+        #endif
+    }
+}
