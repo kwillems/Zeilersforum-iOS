@@ -197,11 +197,17 @@ public actor ForumClient {
 
     // MARK: - Alleen het forumgedeelte
 
-    /// Zelfde adres, maar dan alleen het forumgedeelte (tmpl=component).
+    /// Zelfde adres, maar dan alleen het forumgedeelte (tmpl=component). Zonder paginanummer komt er "start=0" bij:
+    /// Joomla onthoudt per sessie op welke pagina je in een lijst was en geeft die anders terug in plaats van
+    /// pagina 1 (na pagina 2 van een categorie kwam "pagina 1" dan als pagina 2 terug). Alleen in het opgevraagde
+    /// adres; bewaarde pagina's en vooruit ophalen gebruiken het gewone adres. Gelijk aan componentUrl in Android.
     public static func componentUrl(_ url: String) -> String {
         guard var c = URLComponents(string: url) else { return url }
         c.fragment = nil
         var items = (c.queryItems ?? []).filter { $0.name != "tmpl" }
+        if !items.contains(where: { $0.name == "start" || $0.name == "limitstart" }) {
+            items.append(URLQueryItem(name: "start", value: "0"))
+        }
         items.append(URLQueryItem(name: "tmpl", value: "component"))
         c.queryItems = items
         return c.string ?? url

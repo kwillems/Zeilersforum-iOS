@@ -156,6 +156,11 @@ section("tmpl=component uit links") { _ in
     check(out == #"<a href="/x?start=25">2</a><a href="/y">y</a><a href="/z?a=1">z</a>"#, "opgeschoond: \(out)")
     check(ForumClient.componentUrl("https://zeilersforum.nl/a/b?start=25#9") == "https://zeilersforum.nl/a/b?start=25&tmpl=component",
           "componentUrl: \(ForumClient.componentUrl("https://zeilersforum.nl/a/b?start=25#9"))")
+    // Zonder paginanummer start=0, anders geeft Joomla de in de sessie onthouden pagina.
+    check(ForumClient.componentUrl("https://zeilersforum.nl/a/55-vaargebieden-ligplaatsen") == "https://zeilersforum.nl/a/55-vaargebieden-ligplaatsen?start=0&tmpl=component",
+          "componentUrl pagina 1: \(ForumClient.componentUrl("https://zeilersforum.nl/a/55-vaargebieden-ligplaatsen"))")
+    check(ForumClient.componentUrl("https://zeilersforum.nl/a/b?sel=24&limitstart=40") == "https://zeilersforum.nl/a/b?sel=24&limitstart=40&tmpl=component",
+          "componentUrl met limitstart")
 }
 
 section("Blokken: tekst, smiley, citaat, foto, video") { _ in
