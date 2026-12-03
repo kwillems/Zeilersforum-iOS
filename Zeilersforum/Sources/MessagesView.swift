@@ -26,9 +26,15 @@ struct MessagesView: View {
     @State private var error: String?
     @State private var compose: ComposeKind?
 
+    /// Postvak in: berichten van leden die je negeert weglaten.
+    private var shown: [PmSummary] {
+        guard box == .inbox, !app.ignored.keys.isEmpty else { return items }
+        return items.filter { !app.ignored.contains($0.partner) }
+    }
+
     var body: some View {
         List {
-            ForEach(items) { m in
+            ForEach(shown) { m in
                 NavButton(route: Route.pm(id: m.id, box: box, partner: m.partner), before: {
                     let (id, b) = (m.id, box)
                     Task { await app.client.prefetchPm(id, box: b) }
@@ -50,7 +56,7 @@ struct MessagesView: View {
             .background(.bar)
         }
         .overlay {
-            if items.isEmpty {
+            if shown.isEmpty {
                 if let error { ErrorView(message: error) { Task { await reload() } } }
                 else if loading { ProgressView() }
                 else if page > 0 { ContentUnavailableView("Geen berichten", systemImage: "envelope.open") }

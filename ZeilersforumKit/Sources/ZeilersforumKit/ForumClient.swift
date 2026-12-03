@@ -694,6 +694,17 @@ public actor ForumClient {
         if let err = ForumParser.deleteError(html) { throw ForumError(err) }
     }
 
+    /// Meldt een bericht aan de moderators, via het formulier achter "Rapporteren aan moderator".
+    /// [reason] komt als onderwerp bij de moderators binnen, [text] als toelichting.
+    public func reportPost(_ reportUrl: String, reason: String, text: String) async throws {
+        let html = try await getAsMember(reportUrl)
+        guard ForumParser.isLoggedIn(html) else { throw NotLoggedInError() }
+        guard let (action, fields) = ForumParser.reportForm(html, url: reportUrl) else { throw ForumError("Melden kan nu niet") }
+        let body = Self.formEncode(fields + [("reason", reason), ("text", text)])
+        let (result, _) = try await post(action, body: body, contentType: "application/x-www-form-urlencoded")
+        if let err = ForumParser.reportError(result) { throw ForumError(err) }
+    }
+
     /// Formulier voor een nieuw onderwerp, via de link "Nieuw onderwerp" van een categorie.
     public func newTopicForm(_ createUrl: String) async throws -> PostForm {
         let page = try await forumPage(createUrl)

@@ -184,13 +184,53 @@ section("Blokken: tekst, smiley, citaat, foto, video") { _ in
     check(b.count == 5, "5 blokken (kreeg \(b.count): \(b))")
     guard b.count == 5 else { return }
     if case .text(let t) = b[0] { check(t.contains("🙂") && t.contains("Hallo"), "tekst met smiley: \(t)") } else { check(false, "eerste blok is tekst") }
-    check(b[1] == .quote([.text("geciteerd")]), "citaat: \(b[1])")
+    check(b[1] == .quote([.text("geciteerd")], author: nil), "citaat: \(b[1])")
     check(b[2] == .image(src: "https://zeilersforum.nl/klein.jpg", link: "https://zeilersforum.nl/groot.jpg"), "foto: \(b[2])")
     check(b[3] == .video("https://www.youtube.com/watch?v=abc_123"), "video: \(b[3])")
     check(b[4] == .text("<b>vet</b>"), "vet: \(b[4])")
     let plain = ForumParser.plainText(root)
     check(plain.hasPrefix("Hallo 🙂 daar"), "platte tekst: \(plain)")
     check(!plain.contains("geciteerd"), "citaat niet in platte tekst")
+}
+
+section("Melden en citaatkop") { _ in
+    // Het meldformulier zoals Kunena het toont (opbouw van zeilersforum.nl, december 2026).
+    let reportPage = """
+    <html><body>
+    <form method="post" action="/index.php/forum-hoofdmenu-37" class="kform-report">
+      <input type="hidden" name="view" value="topic">
+      <input type="hidden" name="task" value="report">
+      <input type="hidden" name="catid" value="116">
+      <input type="hidden" name="id" value="611329">
+      <input type="hidden" name="mesid" value="1711103">
+      <input type="hidden" name="597017dd1ac220c350c90330eae1cbfd" value="1">
+      <input type="text" name="reason" class="inputbox" id="kreport-reason">
+      <textarea id="kreport-msg" name="text"></textarea>
+      <input class="kbutton ks" type="submit" name="Submit" value="Verzend rapport">
+    </form>
+    </body></html>
+    """
+    if let (action, list) = ForumParser.reportForm(reportPage, url: "https://zeilersforum.nl/index.php/forum-hoofdmenu-37/x/611329-y/report/1711103") {
+        let fields = Dictionary(list, uniquingKeysWith: { $1 })
+        check(action == "https://zeilersforum.nl/index.php/forum-hoofdmenu-37", "meldadres: \(action)")
+        check(fields["task"] == "report", "task")
+        check(fields["mesid"] == "1711103", "mesid")
+        check(fields["597017dd1ac220c350c90330eae1cbfd"] == "1", "token")
+        check(fields["reason"] == nil && fields["text"] == nil, "reden en toelichting vult de app zelf in")
+    } else { check(false, "meldformulier gevonden") }
+    check(ForumParser.reportForm("<html><body>Geen toegang</body></html>", url: "https://zeilersforum.nl/") == nil, "geen meldformulier")
+    check(ForumParser.reportError(#"<div class="alert alert-success"><div class="alert-message">Verzonden</div></div>"#) == nil, "melding gelukt")
+    check(ForumParser.reportError(#"<div class="alert alert-error">Fout</div>"#) == "Fout", "melding mislukt")
+
+    check(IgnoredNames.key("  BramBo ") == "brambo", "naam van genegeerd lid")
+
+    func blocks(_ html: String) -> [Block] { ForumParser.previewBlocks(html) }
+    let b = blocks(#"<b>brambo schreef :</b> <div class="kmsgtext-quote">Eerst dit</div><br>Mijn antwoord"#)
+    check(b == [.quote([.text("Eerst dit")], author: "brambo"), .text("Mijn antwoord")], "citaat met kop: \(b)")
+    let c = blocks(#"Tekst <div class="kmsgtext-quote">Citaat</div>"#)
+    check(c.count == 2 && c[1] == .quote([.text("Citaat")], author: nil), "citaat zonder kop: \(c)")
+    let d = blocks("<b>Hij schreef :</b> en verder")
+    if d.count == 1, case .text(let h) = d[0] { check(h.contains("schreef"), "vet blijft tekst") } else { check(false, "vet zonder citaat: \(d)") }
 }
 
 section("Opgemaakte tekst") { _ in
@@ -250,7 +290,7 @@ section("Opgemaakte tekst in echt onderwerp", "topic.html") { html in
         for b in blocks {
             switch b {
             case .text(let h): if !RichText.plain(h).isEmpty { n += 1 }
-            case .quote(let q): count(q)
+            case .quote(let q, _): count(q)
             default: break
             }
         }

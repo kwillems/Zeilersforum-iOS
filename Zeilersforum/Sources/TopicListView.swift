@@ -68,10 +68,13 @@ struct TopicListView: View {
     /// Wanneer elk onderwerp in de lijst is opgehaald (om "N nieuw" weg te laten als je het daarna las).
     @State private var fetchedAt: [String: Date] = [:]
 
-    /// De onderwerpen zonder de verborgen threads (als verbergen aan staat).
+    /// De onderwerpen zonder de verborgen threads (als verbergen aan staat) en zonder de onderwerpen
+    /// gestart door leden die je negeert.
     private var visibleTopics: [TopicSummary] {
-        guard hideEnabled, !app.hidden.ids.isEmpty else { return topics }
-        return topics.filter { !app.hidden.ids.contains($0.id) }
+        var list = topics
+        if hideEnabled, !app.hidden.ids.isEmpty { list = list.filter { !app.hidden.ids.contains($0.id) } }
+        if !app.ignored.keys.isEmpty { list = list.filter { !app.ignored.contains($0.author) } }
+        return list
     }
 
     var body: some View {

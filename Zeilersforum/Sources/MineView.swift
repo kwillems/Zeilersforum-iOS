@@ -106,6 +106,7 @@ struct SettingsSheet: View {
                 .readingWidth()
                 .navigationDestination(for: Route.self) { route in
                     if case .hiddenTopics = route { HiddenTopicsView() }
+                    if case .ignoredUsers = route { IgnoredUsersView() }
                 }
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) { Button("Klaar") { dismiss() } }
@@ -302,6 +303,21 @@ struct SettingsView: View {
                     }
                     .background(ZfColor.zfChip.opacity(0.6), in: RoundedRectangle(cornerRadius: 16))
                     .padding(.horizontal, 12).padding(.vertical, 8)
+
+                    // Genegeerde leden: alleen te openen als er iemand op de lijst staat.
+                    let ignoredCount = app.ignored.items.count
+                    if ignoredCount > 0 {
+                        NavigationLink(value: Route.ignoredUsers) {
+                            SettingRowLabel(title: "Genegeerde leden (\(ignoredCount))",
+                                            subtitle: "Tik om te zien wie je negeert, of iemand weer te tonen",
+                                            systemImage: "person.slash")
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        SettingRowLabel(title: "Genegeerde leden",
+                                        subtitle: "Negeer iemand via ⋯ bij een bericht. Hun berichten worden ingeklapt, hun onderwerpen en privéberichten verborgen.",
+                                        systemImage: "person.slash", trailing: nil)
+                    }
                 }
 
                 SettingsGroup(title: "Schrijven", icon: "pencil") {
@@ -428,6 +444,36 @@ struct HiddenTopicsView: View {
         .confirmationDialog("Alle verborgen threads weer tonen?", isPresented: $confirmAll, titleVisibility: .visible) {
             Button("Alles tonen") { withAnimation { app.hidden.showAll() } }
         }
+    }
+}
+
+/// Leden die je negeert, met per lid een knop om ze weer te tonen.
+struct IgnoredUsersView: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        List {
+            ForEach(app.ignored.items) { u in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(u.name)
+                        Text("Genegeerd \(u.time.formatted(.relative(presentation: .named)))")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Niet meer negeren") { withAnimation { app.ignored.unignore(u.name) } }
+                        .buttonStyle(.bordered)
+                        .fixedSize()
+                }
+            }
+        }
+        .readingTextSize()
+        .overlay {
+            if app.ignored.items.isEmpty {
+                ContentUnavailableView("Je negeert niemand meer", systemImage: "person.2")
+            }
+        }
+        .navigationTitle("Genegeerde leden")
     }
 }
 

@@ -34,6 +34,8 @@ final class AppModel {
     let network = NetworkWatcher()
     /// Verborgen threads.
     let hidden = HiddenTopics()
+    /// Leden die je negeert.
+    let ignored = IgnoredUsers()
     /// Onderwerpen (id) die je als lid hebt geopend, met wanneer. Het forum telt de berichten daarin dan als
     /// gelezen; de lijsten die al openstaan (Recent, categorie, Mijn) laten hun teller "N nieuw" daarom meteen weg.
     private(set) var readAt: [String: Date] = [:]
@@ -62,6 +64,7 @@ enum Route: Hashable {
     case pm(id: String, box: PmBox, partner: String)
     case settings
     case hiddenTopics
+    case ignoredUsers
 }
 
 struct RootView: View {
@@ -173,6 +176,7 @@ struct TabStack<Root: View>: View {
                     case .pm(let id, let box, let partner): PmView(id: id, box: box, partner: partner)
                     case .settings: SettingsView()
                     case .hiddenTopics: HiddenTopicsView()
+                    case .ignoredUsers: IgnoredUsersView()
                     }
                     }
                     .limeFloatingNavSpace()

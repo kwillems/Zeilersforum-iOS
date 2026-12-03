@@ -21,6 +21,8 @@ App voor [zeilersforum.nl](https://zeilersforum.nl) op iPhone en iPad. De Androi
 - Privéberichten: postvak in, verzonden, lezen, beantwoorden, nieuw bericht en verwijderen, met teller voor ongelezen berichten
 - Foto's in berichten: altijd laden, alleen via wifi, of pas na een tik
 - Threads verbergen: zet het aan onder Instellingen → Threads verbergen; dan staat er bij elke thread in Recent, de categorieën en Mijn een knop (doorgestreept oog, of naar links vegen) om die weg te halen, met "Ongedaan maken". Onder Instellingen zie je welke threads verborgen zijn en kun je ze weer tonen
+- Leden negeren en berichten melden, via ⋯ bij een bericht. Melden gaat met een reden en eventueel een toelichting naar de moderators, via het meldformulier van het forum (alleen als je bent ingelogd). Berichten en citaten van leden die je negeert worden ingeklapt met "Tonen"; hun onderwerpen en privéberichten worden weggelaten. De lijst staat alleen op het toestel: Instellingen → Lezen → Genegeerde leden
+- Citaten krijgen de kop "X schreef:"
 - Een categorie wordt al opgehaald zodra je hem aanraakt, niet pas bij loslaten
 - Forumlinks in berichten openen in de app
 - Instelbaar app-icoon (twaalf varianten met de twee zeilen, dezelfde als op Android) via Instellingen → App-icoon

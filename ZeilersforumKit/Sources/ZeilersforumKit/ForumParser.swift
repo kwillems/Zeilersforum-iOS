@@ -256,7 +256,8 @@ public enum ForumParser {
             attachments: attachments,
             plainText: textEl.map(plainText) ?? "",
             editUrl: actionLink(table, "edit"),
-            deleteUrl: actionLink(table, "delete")
+            deleteUrl: actionLink(table, "delete"),
+            reportUrl: table.one("a[href*=/report/]")?.abs("href").nilIfBlank
         )
     }
 
@@ -365,6 +366,13 @@ public enum ForumParser {
         "pre", "blockquote", "hr", "center", "dl", "dt", "dd",
     ]
 
+    private static let quoteAuthorRe = regex(#"^(.+?)\s+(schreef|wrote)\s*:?\s*$"#)
+
+    /// Naam uit "brambo schreef :" (de kop die Kunena boven een citaat zet), of nil.
+    static func quoteAuthor(_ b: Element) -> String? {
+        quoteAuthorRe.group(1, in: b.txt.trimmed)?.trimmed.nilIfBlank
+    }
+
     public static func contentBlocks(_ root: Element) -> [Block] {
         var out: [Block] = []
         var buf = ""
@@ -398,9 +406,14 @@ public enum ForumParser {
             } else if tag == "iframe" {
                 flush()
                 out.append(.video(videoUrl(el.abs("src"))))
+            } else if tag == "b" && quoteAuthor(el) != nil && el.nextSibling?.hasClass("kmsgtext-quote") == true {
+                // "X schreef :" vlak boven een citaat: wordt de kop van dat citaat (zie hieronder).
+                return
             } else if el.hasClass("kmsgtext-quote") || el.hasClass("uddeim-replyquote") || tag == "blockquote" {
                 flush()
-                out.append(.quote(contentBlocks(el)))
+                let prev = try? el.previousElementSibling()
+                let author = prev.flatMap { $0.tagName() == "b" ? quoteAuthor($0) : nil }
+                out.append(.quote(contentBlocks(el), author: author))
             } else if tag == "script" || tag == "style" {
                 return
             } else if tag == "a" && containsBlock(el) {
@@ -652,6 +665,24 @@ public enum ForumParser {
     public static func deleteError(_ html: String) -> String? {
         if regex(#"succesvol\s+verwijderd|is\s+verwijderd"#, caseInsensitive: true).matches(html) { return nil }
         return parseDoc(html).one("div.alert-error div.alert-message, div.alert-error")?.txt.nilIfBlank
+    }
+
+    /// Het meldformulier ("Rapporteren aan moderator"): adres en verborgen velden (onderwerp, bericht en het
+    /// beveiligingstoken). De reden en je toelichting komen erbij in de velden "reason" en "text".
+    public static func reportForm(_ html: String, url: String) -> (action: String, fields: [(String, String)])? {
+        guard let form = parseDoc(html, url).one("form.kform-report") else { return nil }
+        var fields: [(String, String)] = []
+        for input in form.all("input[type=hidden][name]") {
+            let name = input.at("name")
+            fields.removeAll { $0.0 == name }
+            fields.append((name, input.at("value")))
+        }
+        return (form.abs("action").nilIfBlank ?? url, fields)
+    }
+
+    /// Melding gelukt? Een foutmelding van de site, of nil als alles goed ging.
+    public static func reportError(_ html: String) -> String? {
+        parseDoc(html).one("div.alert-error, div.alert-danger")?.txt.nilIfBlank
     }
 
     public static func pageError(_ html: String) -> String? { pageError(parseDoc(html)) }

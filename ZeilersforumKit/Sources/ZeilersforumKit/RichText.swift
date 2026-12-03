@@ -39,7 +39,7 @@ public enum RichText {
         for b in blocks {
             switch b {
             case .text(let h): _ = paragraphs(h)
-            case .quote(let q): prepare(q)
+            case .quote(let q, _): prepare(q)
             default: break
             }
         }

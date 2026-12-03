@@ -16,16 +16,8 @@ struct BlocksView: View {
                     RichTextView(html: html)
                 case .image(let src, let link):
                     PostImage(src: src) { onImage(bigImage(src: src, link: link)) }
-                case .quote(let inner):
-                    BlocksView(blocks: inner, onImage: onImage, depth: depth + 1)
-                        .font(.callout)
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(alignment: .leading) {
-                            Rectangle().fill(ZfColor.zfBlue.opacity(0.6)).frame(width: 3)
-                                .clipShape(RoundedRectangle(cornerRadius: 1.5))
-                        }
+                case .quote(let inner, let author):
+                    QuoteBox(blocks: inner, author: author, onImage: onImage, depth: depth)
                 case .video(let url):
                     if let u = URL(string: url) {
                         Link(destination: u) {
@@ -45,6 +37,45 @@ struct BlocksView: View {
         guard let link else { return src }
         let ext = (link.before("?") as NSString).pathExtension.lowercased()
         return ["jpg", "jpeg", "png", "gif", "webp"].contains(ext) || link.contains("/attachments/") ? link : src
+    }
+}
+
+/// Een citaat, met de kop "X schreef:" als de schrijver bekend is. Een citaat van iemand die je negeert
+/// is ingeklapt, met een knop om het toch te lezen.
+private struct QuoteBox: View {
+    let blocks: [Block]
+    let author: String?
+    let onImage: (String) -> Void
+    let depth: Int
+
+    @Environment(AppModel.self) private var app
+    @State private var reveal = false
+
+    var body: some View {
+        Group {
+            if let author, !reveal, app.ignored.contains(author) {
+                HStack {
+                    Text("Citaat van \(author) verborgen").foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    Button("Tonen") { reveal = true }.buttonStyle(.borderless)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let author {
+                        Text("\(author) schreef:").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                    }
+                    BlocksView(blocks: blocks, onImage: onImage, depth: depth + 1)
+                }
+            }
+        }
+        .font(.callout)
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(alignment: .leading) {
+            Rectangle().fill(ZfColor.zfBlue.opacity(0.6)).frame(width: 3)
+                .clipShape(RoundedRectangle(cornerRadius: 1.5))
+        }
     }
 }
 

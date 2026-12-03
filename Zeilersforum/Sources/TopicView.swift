@@ -32,6 +32,11 @@ struct TopicView: View {
     @State private var askPage = false
     @State private var pageInput = ""
     @State private var deleting: Post?
+    /// Bericht dat je aan het melden bent.
+    @State private var reporting: Post?
+    /// Melding onderaan: net genegeerd (met "Ongedaan maken"), of melding verstuurd.
+    @State private var banner: Banner?
+    @State private var bannerTask: Task<Void, Never>?
     @State private var actionError: String?
     @State private var started = false
     /// Het bericht (of de kop) dat nu bovenaan in beeld staat.
@@ -62,6 +67,12 @@ struct TopicView: View {
     private static let headerId = "kop"
     private static let earlierId = "eerder"
     private static let footerId = "einde"
+
+    struct Banner: Equatable {
+        let text: String
+        /// Lid dat je net negeert (dan met "Ongedaan maken").
+        var ignored: String? = nil
+    }
 
     struct Highlight: Equatable {
         let post: String
@@ -176,6 +187,9 @@ struct TopicView: View {
                                  onQuote: { quote(row.post) },
                                  onEdit: { if let e = row.post.editUrl { compose = .edit(editUrl: e) } },
                                  onDelete: { deleting = row.post },
+                                 onReport: row.post.reportUrl == nil ? nil : { reporting = row.post },
+                                 ignored: app.ignored.contains(row.post.author),
+                                 onIgnore: canIgnore(row.post) ? { ignore(row.post.author, $0) } : nil,
                                  shareUrl: "\(ForumParser.pageUrl(baseUrl, page: row.page, perPage: perPage))#\(row.post.id)",
                                  highlightLabel: highlight?.post == row.post.id ? highlight?.label : nil,
                                  isNew: newFrom.map { from in (Int(row.post.id) ?? 0) >= from } ?? false)
@@ -269,12 +283,33 @@ struct TopicView: View {
             Button("OK") {}
         } message: { Text(actionError ?? "") }
         .sheet(isPresented: $showLogin, onDismiss: { Task { await refresh() } }) { LoginView() }
+        .sheet(item: $reporting) { post in
+            ReportView(post: post) { show(Banner(text: "Melding verstuurd naar de moderators")) }
+        }
+        .overlay(alignment: .bottom) {
+            if let b = banner {
+                Group {
+                    if let name = b.ignored {
+                        UndoBanner(text: b.text) { app.ignored.unignore(name); banner = nil }
+                    } else {
+                        Text(b.text).font(.subheadline).foregroundStyle(.white)
+                            .padding(.horizontal, 18).padding(.vertical, 12)
+                            .background(Color.black.opacity(0.85), in: Capsule())
+                            .shadow(radius: 6, y: 2)
+                    }
+                }
+                .padding(.bottom, 12)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: banner)
         // Linksonder: in één keer naar het begin of het einde, ook bij heel lange onderwerpen. Als zwevende laag,
         // niet in de balk hieronder: die knoppen hangen af van de scrollpositie, en als ze de ruimte onderaan
         // veranderen schuift de lijst, verandert het bericht bovenaan, en daarmee weer de knoppen. Op een grens
         // (bijv. een leesplek vlak voor het einde) ging dat eindeloos rond en liep de app vast.
         .overlay(alignment: .bottomLeading) {
-            if !pages.isEmpty && (showTop || showEnd) {
+            // Niet tegelijk met een melding onderaan: die zou eroverheen vallen.
+            if !pages.isEmpty && (showTop || showEnd) && banner == nil {
                 VStack(spacing: 8) {
                     if showTop { jumpButton("chevron.up", "Naar het begin", action: goToTop) }
                     if showEnd { jumpButton("chevron.down", "Naar het einde", action: goToEnd) }
@@ -710,7 +745,7 @@ struct TopicView: View {
             for b in blocks {
                 switch b {
                 case .image(let src, _): out.append((src, PostImage.maxPoints(forHeight: 420)))
-                case .quote(let q): collect(q)
+                case .quote(let q, _): collect(q)
                 default: break
                 }
             }
@@ -742,6 +777,31 @@ struct TopicView: View {
         compose = .reply(replyUrl: r, title: topicTitle, quote: q)
     }
 
+    /// Negeren kan bij iedereen behalve jezelf.
+    private func canIgnore(_ post: Post) -> Bool {
+        let name = post.author.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return false }
+        return IgnoredNames.key(name) != app.status.username.map(IgnoredNames.key)
+    }
+
+    private func ignore(_ name: String, _ on: Bool) {
+        if on {
+            app.ignored.ignore(name)
+            show(Banner(text: "\(name) wordt genegeerd", ignored: name))
+        } else {
+            app.ignored.unignore(name)
+        }
+    }
+
+    private func show(_ b: Banner) {
+        banner = b
+        bannerTask?.cancel()
+        bannerTask = Task {
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            if !Task.isCancelled { banner = nil }
+        }
+    }
+
     private func delete(_ post: Post) async {
         guard let d = post.deleteUrl else { return }
         do {
@@ -765,7 +825,7 @@ struct TopicView: View {
                 case .image(let src, let link):
                     let ext = ((link ?? "").before("?") as NSString).pathExtension.lowercased()
                     urls.append(link.flatMap { ["jpg", "jpeg", "png", "gif", "webp"].contains(ext) || $0.contains("/attachments/") ? $0 : nil } ?? src)
-                case .quote(let q): collect(q)
+                case .quote(let q, _): collect(q)
                 default: break
                 }
             }
@@ -786,6 +846,12 @@ struct PostView: View {
     let onQuote: () -> Void
     let onEdit: () -> Void
     let onDelete: () -> Void
+    /// Melden aan de moderators (alleen als de site de link geeft, dus als je bent ingelogd).
+    var onReport: (() -> Void)? = nil
+    /// Schrijver wordt genegeerd: bericht ingeklapt, met een knop om het toch te tonen.
+    var ignored = false
+    /// Schrijver negeren (true) of niet meer (false); nil bij je eigen berichten.
+    var onIgnore: ((Bool) -> Void)? = nil
     let shareUrl: String
     /// Hier ben je naartoe gesprongen: de kop licht even op, met dit labeltje ("Hier was je", "Eerste nieuwe", …).
     var highlightLabel: String? = nil
@@ -796,8 +862,25 @@ struct PostView: View {
     @State private var glow = 0.0
     @State private var shownLabel: String?
     @State private var labelOpacity = 0.0
+    @State private var reveal = false
 
     var body: some View {
+        if ignored && !reveal {
+            HStack(spacing: 10) {
+                Image(systemName: "eye.slash").foregroundStyle(.tertiary)
+                Text("Bericht van \(post.author) verborgen").foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                Button("Tonen") { reveal = true }.buttonStyle(.borderless)
+                menu
+            }
+            .font(.subheadline)
+            .padding(.horizontal).padding(.vertical, 10)
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 10) {
             header
             if showsTitle {
@@ -848,6 +931,18 @@ struct PostView: View {
                     }
                     .fixedSize()
                 }
+                menu
+            }
+            .background {
+                if glow > 0 {
+                    RoundedRectangle(cornerRadius: 12)
+                        .fill(ZfColor.zfBlue.opacity(0.3 * glow))
+                        .padding(-8)
+                }
+            }
+    }
+
+    private var menu: some View {
                 Menu {
                     if canReply { Button(action: onQuote) { Label("Citeer", systemImage: "quote.bubble") } }
                     Button { copyToClipboard(post.plainText) } label: { Label("Kopieer tekst", systemImage: "doc.on.doc") }
@@ -858,18 +953,22 @@ struct PostView: View {
                     if post.deleteUrl != nil {
                         Button(role: .destructive, action: onDelete) { Label("Verwijder", systemImage: "trash") }
                     }
+                    if onReport != nil || onIgnore != nil {
+                        Divider()
+                        if let onReport {
+                            Button(action: onReport) { Label("Melden aan moderators", systemImage: "flag") }
+                        }
+                        if let onIgnore {
+                            Button { onIgnore(!ignored) } label: {
+                                if ignored { Label("\(post.author) niet meer negeren", systemImage: "eye") }
+                                else { Label("\(post.author) negeren", systemImage: "eye.slash") }
+                            }
+                        }
+                    }
                 } label: {
                     Image(systemName: "ellipsis").padding(8).contentShape(Rectangle())
                 }
                 .foregroundStyle(.secondary)
-            }
-            .background {
-                if glow > 0 {
-                    RoundedRectangle(cornerRadius: 12)
-                        .fill(ZfColor.zfBlue.opacity(0.3 * glow))
-                        .padding(-8)
-                }
-            }
     }
 
     /// Alleen een eigen titel tonen, niet de titel van het onderwerp (met of zonder "Re:").
@@ -995,5 +1094,73 @@ final class TopSaver {
         guard p.post != saved else { return }
         saved = p.post
         ReadingPositions.set(p.url, post: p.post, page: p.page)
+    }
+}
+
+/// Een bericht melden aan de moderators: een korte reden (verplicht) en eventueel een toelichting.
+/// Gaat via het meldformulier van het forum ("Rapporteren aan moderator").
+struct ReportView: View {
+    let post: Post
+    let onSent: () -> Void
+
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var reason = ""
+    @State private var text = ""
+    @State private var sending = false
+    @State private var error: String?
+    @FocusState private var reasonFocused: Bool
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Bijvoorbeeld: beledigend, spam", text: $reason)
+                        .focused($reasonFocused)
+                        .onChange(of: reason) { _, v in if v.count > 100 { reason = String(v.prefix(100)) } }
+                } header: {
+                    Text("Reden")
+                } footer: {
+                    Text("Je melding over het bericht van \(post.author) (#\(post.id)) gaat naar de moderators van het forum.")
+                }
+                Section("Toelichting (mag leeg)") {
+                    TextField("Toelichting", text: $text, axis: .vertical)
+                        .lineLimit(3...10)
+                }
+                if let error {
+                    Section { Text(error).foregroundStyle(.red) }
+                }
+            }
+            .readingTextSize()
+            .navigationTitle("Bericht melden")
+            .inlineTitle()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Annuleren") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    if sending { ProgressView() } else {
+                        Button("Versturen") { Task { await send() } }
+                            .disabled(reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+            }
+            .disabled(sending)
+            .onAppear { reasonFocused = true }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func send() async {
+        guard let url = post.reportUrl else { return }
+        sending = true
+        error = nil
+        do {
+            try await app.client.reportPost(url, reason: reason.trimmingCharacters(in: .whitespacesAndNewlines),
+                                            text: text.trimmingCharacters(in: .whitespacesAndNewlines))
+            dismiss()
+            onSent()
+        } catch {
+            self.error = describe(error)
+        }
+        sending = false
     }
 }

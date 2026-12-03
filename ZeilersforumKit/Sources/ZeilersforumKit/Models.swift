@@ -139,7 +139,8 @@ public indirect enum Block: Hashable, Sendable {
     /// Opgemaakte tekst als (vereenvoudigde) HTML.
     case text(String)
     case image(src: String, link: String?)
-    case quote([Block])
+    /// Citaat; [author] uit de regel "X schreef :" erboven (nil als die er niet staat).
+    case quote([Block], author: String? = nil)
     case video(String)
 }
 
@@ -173,6 +174,8 @@ public struct Post: Hashable, Sendable, Identifiable {
     public var editUrl: String?
     /// Link "Verwijder".
     public var deleteUrl: String?
+    /// Link "Rapporteren aan moderator" (alleen als je bent ingelogd).
+    public var reportUrl: String? = nil
 }
 
 public struct TopicPage: Sendable {
@@ -248,4 +251,10 @@ public struct ForumError: LocalizedError {
     public var message: String
     public init(_ message: String) { self.message = message }
     public var errorDescription: String? { message }
+}
+
+/// Namen van leden die je negeert tellen zonder verschil tussen hoofd- en kleine letters
+/// (zoals IgnoredUsers.key in de Android-app).
+public enum IgnoredNames {
+    public static func key(_ name: String) -> String { name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
 }

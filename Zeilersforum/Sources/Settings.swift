@@ -144,6 +144,53 @@ final class HiddenTopics {
     }
 }
 
+/// Leden die je negeert, alleen op dit toestel (de site merkt er niets van; zoals IgnoredUsers.kt in de
+/// Android-app). Hun berichten en citaten worden ingeklapt, hun onderwerpen en privéberichten weggelaten.
+/// Namen tellen zonder verschil tussen hoofd- en kleine letters.
+@MainActor @Observable
+final class IgnoredUsers {
+    struct Item: Identifiable, Hashable {
+        let name: String
+        let time: Date
+        var id: String { IgnoredNames.key(name) }
+    }
+
+    private static let key = "ignoredUsers"
+    /// Nieuwste eerst.
+    private(set) var items: [Item] = []
+    /// Namen in kleine letters, om snel op te zoeken.
+    private(set) var keys: Set<String> = []
+
+    init() { load() }
+
+    func contains(_ name: String) -> Bool { !keys.isEmpty && keys.contains(IgnoredNames.key(name)) }
+
+    func ignore(_ name: String) {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !n.isEmpty else { return }
+        var all = UserDefaults.standard.dictionary(forKey: Self.key) ?? [:]
+        all[IgnoredNames.key(n)] = ["name": n, "time": Date().timeIntervalSince1970]
+        UserDefaults.standard.set(all, forKey: Self.key)
+        load()
+    }
+
+    func unignore(_ name: String) {
+        var all = UserDefaults.standard.dictionary(forKey: Self.key) ?? [:]
+        all[IgnoredNames.key(name)] = nil
+        UserDefaults.standard.set(all, forKey: Self.key)
+        load()
+    }
+
+    private func load() {
+        let all = UserDefaults.standard.dictionary(forKey: Self.key) ?? [:]
+        items = all.compactMap { _, value in
+            guard let d = value as? [String: Any], let n = d["name"] as? String, let t = d["time"] as? Double else { return nil }
+            return Item(name: n, time: Date(timeIntervalSince1970: t))
+        }.sorted { $0.time > $1.time }
+        keys = Set(items.map(\.id))
+    }
+}
+
 /// Licht of donker, of zoals iOS is ingesteld.
 enum ThemeMode: String, CaseIterable, Identifiable {
     case system, light, dark
