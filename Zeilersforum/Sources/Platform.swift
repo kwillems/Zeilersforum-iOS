@@ -108,12 +108,14 @@ func imageFromData(_ data: Data) -> Image? {
     #endif
 }
 
-/// Op brede schermen (iPad) leest het prettigst met korte regels: de inhoud staat in een kolom van
-/// hooguit 660 punten in het midden, met de letters twee stappen groter dan de tekstgrootte die in iOS
-/// is ingesteld. Zo komen er ongeveer 67 tekens op een regel. Op de iPhone verandert er niets.
+/// Op brede schermen (iPad) leest het prettigst met regels van ongeveer 66 tekens: de inhoud staat in een
+/// kolom in het midden, met grotere letters dan de tekstgrootte die in iOS is ingesteld. Staand twee stappen
+/// groter in een kolom van 670 punten; liggend nog een stap groter in een evenredig bredere kolom, zodat er
+/// evenveel tekens op een regel staan maar de tekst meer van het brede scherm vult. Op de iPhone verandert er niets.
 enum ReadingLayout {
-    static let columnWidth: CGFloat = 660
-    static let extraTextSteps = 2
+    /// Kolombreedte bij de standaard iOS-tekstgrootte (letter 17, twee stappen groter: 21).
+    static func columnWidth(landscape: Bool) -> CGFloat { landscape ? 735 : 670 }
+    static func extraTextSteps(landscape: Bool) -> Int { landscape ? 3 : 2 }
 
     static func larger(_ size: DynamicTypeSize, steps: Int) -> DynamicTypeSize {
         let all = DynamicTypeSize.allCases
@@ -126,6 +128,8 @@ extension EnvironmentValues {
     /// Is het hoofdscherm breed (iPad, niet in een smal venster)? Wordt bovenaan de app gezet, zodat ook
     /// vensters zoals Instellingen het weten (die zijn zelf smal, maar horen dezelfde letter te hebben).
     @Entry var wideScreen = false
+    /// Ligt het hoofdscherm (breder dan hoog)? Dan een grotere letter en een bredere leeskolom.
+    @Entry var landscapeScreen = false
 }
 
 extension View {
@@ -140,39 +144,50 @@ private struct DetectWideScreen: ViewModifier {
     #else
     private var wide: Bool { true }
     #endif
-    func body(content: Content) -> some View { content.environment(\.wideScreen, wide) }
+    @State private var landscape = false
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: Bool.self) { $0.size.width > $0.size.height } action: { landscape = $0 }
+            .environment(\.wideScreen, wide)
+            .environment(\.landscapeScreen, landscape)
+    }
 }
 
-/// Past iets toe als het hoofdscherm breed is.
+/// Past iets toe als het hoofdscherm breed is (en geeft door of het ligt).
 private struct WideKey: ViewModifier {
     @Environment(\.wideScreen) private var wide
-    let apply: (AnyView, Bool) -> AnyView
-    func body(content: Content) -> some View { apply(AnyView(content), wide) }
+    @Environment(\.landscapeScreen) private var landscape
+    let apply: (AnyView, Bool, Bool) -> AnyView
+    func body(content: Content) -> some View { apply(AnyView(content), wide, landscape) }
 }
 
 extension View {
     /// Grotere letters voor de hele app op brede schermen (bovenaan de app en op elk venster).
     func readingTextSize() -> some View {
-        modifier(WideKey { content, wide in
+        modifier(WideKey { content, wide, landscape in
             AnyView(content.transformEnvironment(\.dynamicTypeSize) { size in
-                if wide { size = ReadingLayout.larger(size, steps: ReadingLayout.extraTextSteps) }
+                if wide { size = ReadingLayout.larger(size, steps: ReadingLayout.extraTextSteps(landscape: landscape)) }
             })
         })
     }
 
     /// Alle lijsten en scrollgebieden hieronder in de leeskolom; de achtergrond loopt over de hele breedte.
     func readingWidth() -> some View {
-        modifier(WideKey { content, wide in
+        modifier(WideKey { content, wide, landscape in
             guard wide else { return content }
+            let column = ReadingLayout.columnWidth(landscape: landscape)
             return AnyView(GeometryReader { g in
-                content.contentMargins(.horizontal, max(16, (g.size.width - ReadingLayout.columnWidth) / 2), for: .scrollContent)
+                content.contentMargins(.horizontal, max(16, (g.size.width - column) / 2), for: .scrollContent)
             })
         })
     }
 
     /// Eén blok (bijv. het berichtveld of een keuzebalk) hooguit zo breed als de leeskolom, in het midden.
     func readingColumn() -> some View {
-        frame(maxWidth: ReadingLayout.columnWidth).frame(maxWidth: .infinity)
+        modifier(WideKey { content, wide, landscape in
+            guard wide else { return content }
+            return AnyView(content.frame(maxWidth: ReadingLayout.columnWidth(landscape: landscape)).frame(maxWidth: .infinity))
+        })
     }
 }
 
