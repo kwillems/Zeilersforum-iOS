@@ -5,44 +5,151 @@ import UIKit
 import AppKit
 #endif
 
-// Huisstijl van zeilersforum.nl, gelijk aan ui/Theme.kt in de Android-app: blauw #5388B4 in de kopbalk (met wit),
-// grijs #737373 voor de kopjes, titels in #457296 op witte rijen tegen een lichtgrijze achtergrond, en lichtgeel
-// voor vastgezette onderwerpen. Donker: hetzelfde blauw gedempt op een rustige donkergrijze achtergrond.
+// Drie stijlen, zoals ui/Theme.kt in de Android-app. Classic: de huisstijl van zeilersforum.nl, blauw #5388B4 in de
+// kopbalk (met wit), grijze kopjes, titels in #457296 op witte rijen, lichtgeel voor vastgezette onderwerpen.
+// Clean: rustig, losse kaarten, vaste blauwpaarse kleuren. Lime: gebroken wit of diep zwart, tegels, limoengeel
+// accent. Elke stijl licht en donker; de kleuren komen uit het palet van de gekozen stijl (via de omgeving).
 
-extension Color {
-    /// Kleur die meeverandert met licht/donker.
-    init(light: UInt32, dark: UInt32) {
-        func rgb(_ v: UInt32) -> (Double, Double, Double) {
-            (Double((v >> 16) & 0xff) / 255, Double((v >> 8) & 0xff) / 255, Double(v & 0xff) / 255)
+enum AppStyle: String, CaseIterable, Identifiable {
+    case classic, clean, lime
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .classic: "Classic"
+        case .clean: "Clean"
+        case .lime: "Lime"
         }
-        let (lr, lg, lb) = rgb(light), (dr, dg, db) = rgb(dark)
-        #if os(iOS)
-        self.init(uiColor: UIColor { $0.userInterfaceStyle == .dark
-            ? UIColor(red: dr, green: dg, blue: db, alpha: 1) : UIColor(red: lr, green: lg, blue: lb, alpha: 1) })
-        #else
-        self.init(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(red: dr, green: dg, blue: db, alpha: 1) : NSColor(red: lr, green: lg, blue: lb, alpha: 1) })
-        #endif
     }
+    var summary: String {
+        switch self {
+        case .classic: "De huisstijl van het forum: blauwe kopbalk met zeillogo, grijze kopjes, het aantal reacties vooraan en vastgezette onderwerpen lichtgeel."
+        case .clean: "Rustig en kaal, met losse kaarten en een zacht blauwpaars accent."
+        case .lime: "Tegels op gebroken wit of diep zwart, met limoengeel als enige felle kleur en een begroeting bovenaan Recent."
+        }
+    }
+}
 
-    /// Kopbalk (blauw van de site); daarop wit.
-    static let zfBar = Color(light: 0x5388B4, dark: 0x3F6E96)
-    /// Grijze kopjes, zoals de tabbladen van de site ("Recente discussies"); daarop wit.
-    static let zfTab = Color(light: 0x737373, dark: 0x555B60)
-    static let zfOnTab = Color(light: 0xFFFFFF, dark: 0xF0F0F0)
+extension EnvironmentValues {
+    /// De gekozen stijl (Instellingen → Uiterlijk). Wordt bovenaan de app gezet.
+    @Entry var appStyle: AppStyle = .classic
+}
+
+/// Een kleur met een lichte en een donkere waarde (0xRRGGBB).
+struct ZfPair: Sendable {
+    let light: UInt32, dark: UInt32
+    init(_ light: UInt32, _ dark: UInt32) { self.light = light; self.dark = dark }
+    func color(_ scheme: ColorScheme) -> Color {
+        let v = scheme == .dark ? dark : light
+        return Color(red: Double((v >> 16) & 0xff) / 255, green: Double((v >> 8) & 0xff) / 255, blue: Double(v & 0xff) / 255)
+    }
+}
+
+/// De kleuren van een stijl.
+enum ZfToken: Sendable {
+    /// Kopbalk en wat erop staat.
+    case bar, onBar
+    /// Kopjes ("Recente discussies"): de grijze balk van Classic, en de tekstkleur ervan.
+    case tab, onTab
     /// Titels van onderwerpen.
-    static let zfTitle = Color(light: 0x457296, dark: 0xA9CBEA)
-    /// Achtergrond achter de lijsten, en de rijen zelf.
-    static let zfBackground = Color(light: 0xF2F5F8, dark: 0x16191C)
-    static let zfRow = Color(light: 0xFFFFFF, dark: 0x1D2125)
-    /// Gewone tekst en wat minder belangrijke tekst.
-    static let zfText = Color(light: 0x2B2B2B, dark: 0xD0D4D8)
-    static let zfSecondary = Color(light: 0x555555, dark: 0x959BA1)
-    static let zfOutline = Color(light: 0x8A8F94, dark: 0x8A9096)
-    /// Vastgezette onderwerpen (lichtgeel op de site; donker amber).
-    static let zfSticky = Color(light: 0xFFFFCC, dark: 0x3A3020)
-    /// Het grote aantal reacties links in de lijst.
-    static let zfCount = Color(light: 0x999999, dark: 0x959BA1)
+    case title
+    /// Achtergrond achter de lijsten, en de rijen/kaarten zelf.
+    case background, row
+    /// Gewone tekst, minder belangrijke tekst, nog minder belangrijk, en dunne lijnen.
+    case text, secondary, outline, separator
+    /// Vastgezette onderwerpen.
+    case sticky
+    /// Het grote aantal reacties links in de lijst (Classic).
+    case count
+    /// Accent (knoppen, labels) en de tekst daarop.
+    case accent, onAccent
+    /// Zachte vlakjes (zoals het aantal reacties bij Clean) en de tekst daarop.
+    case chip, onChip
+
+    func pair(_ style: AppStyle) -> ZfPair {
+        switch style {
+        case .classic:
+            switch self {
+            case .bar: ZfPair(0x5388B4, 0x3F6E96)
+            case .onBar: ZfPair(0xFFFFFF, 0xFFFFFF)
+            case .tab: ZfPair(0x737373, 0x555B60)
+            case .onTab: ZfPair(0xFFFFFF, 0xF0F0F0)
+            case .title: ZfPair(0x457296, 0xA9CBEA)
+            case .background: ZfPair(0xF2F5F8, 0x16191C)
+            case .row: ZfPair(0xFFFFFF, 0x1D2125)
+            case .text: ZfPair(0x2B2B2B, 0xD0D4D8)
+            case .secondary: ZfPair(0x555555, 0x959BA1)
+            case .outline: ZfPair(0x8A8F94, 0x8A9096)
+            case .separator: ZfPair(0xD9DFE5, 0x2B3035)
+            case .sticky: ZfPair(0xFFFFCC, 0x3A3020)
+            case .count: ZfPair(0x999999, 0x959BA1)
+            case .accent: ZfPair(0x457296, 0xA9CBEA)
+            case .onAccent: ZfPair(0xFFFFFF, 0x0E2E47)
+            case .chip: ZfPair(0xE1ECF5, 0x34597A)
+            case .onChip: ZfPair(0x173A56, 0xE1ECF5)
+            }
+        case .clean:
+            switch self {
+            case .bar, .background, .tab: ZfPair(0xFBF8FF, 0x121318)
+            case .onBar, .title, .text: ZfPair(0x1B1B21, 0xE4E1E9)
+            case .onTab, .accent: ZfPair(0x515B92, 0xBAC3FF)
+            case .row, .sticky: ZfPair(0xF5F2FA, 0x1B1B21)
+            case .secondary, .count: ZfPair(0x46464F, 0xC7C5D0)
+            case .outline: ZfPair(0x767680, 0x90909A)
+            case .separator: ZfPair(0xC7C5D0, 0x46464F)
+            case .onAccent: ZfPair(0xFFFFFF, 0x222C61)
+            case .chip: ZfPair(0xE0E1F9, 0x434659)
+            case .onChip: ZfPair(0x434659, 0xE0E1F9)
+            }
+        case .lime:
+            switch self {
+            case .bar, .background, .tab: ZfPair(0xEFEEEA, 0x0A0A0A)
+            case .onBar, .title, .text, .onTab: ZfPair(0x111111, 0xF2F2F2)
+            case .row, .sticky: ZfPair(0xFFFFFF, 0x161616)
+            case .secondary, .count: ZfPair(0x6B6B6B, 0x8A8A8A)
+            case .outline: ZfPair(0x8E8E8E, 0x6E6E6E)
+            case .separator: ZfPair(0xE4E2DC, 0x242424)
+            case .accent: ZfPair(0x111111, 0xD4F53C)
+            case .onAccent: ZfPair(0xFFFFFF, 0x111111)
+            case .chip: ZfPair(0xE3E1DA, 0x1F1F1F)
+            case .onChip: ZfPair(0x111111, 0xF2F2F2)
+            }
+        }
+    }
+}
+
+/// Een kleur uit het palet van de gekozen stijl, licht of donker volgens de omgeving.
+struct ZfColor: ShapeStyle {
+    let token: ZfToken
+    func resolve(in environment: EnvironmentValues) -> Color.Resolved {
+        token.pair(environment.appStyle).color(environment.colorScheme).resolve(in: environment)
+    }
+    /// Als gewone Color, voor plekken die geen ShapeStyle aannemen.
+    static func color(_ token: ZfToken, _ style: AppStyle, _ scheme: ColorScheme) -> Color { token.pair(style).color(scheme) }
+
+    static var zfBar: ZfColor { .init(token: .bar) }
+    static var zfOnBar: ZfColor { .init(token: .onBar) }
+    static var zfTab: ZfColor { .init(token: .tab) }
+    static var zfOnTab: ZfColor { .init(token: .onTab) }
+    static var zfTitle: ZfColor { .init(token: .title) }
+    static var zfBackground: ZfColor { .init(token: .background) }
+    static var zfRow: ZfColor { .init(token: .row) }
+    static var zfText: ZfColor { .init(token: .text) }
+    static var zfSecondary: ZfColor { .init(token: .secondary) }
+    static var zfOutline: ZfColor { .init(token: .outline) }
+    static var zfSeparator: ZfColor { .init(token: .separator) }
+    static var zfSticky: ZfColor { .init(token: .sticky) }
+    static var zfCount: ZfColor { .init(token: .count) }
+    /// Het accent: het blauw van het forum bij Classic.
+    static var zfBlue: ZfColor { .init(token: .accent) }
+    static var zfOnAccent: ZfColor { .init(token: .onAccent) }
+    static var zfChip: ZfColor { .init(token: .chip) }
+    static var zfOnChip: ZfColor { .init(token: .onChip) }
+}
+
+/// Limoengeel van Lime, in licht en donker gelijk, en de tekst daarop.
+extension Color {
+    static let volt = Color(red: 0xD4 / 255, green: 0xF5 / 255, blue: 0x3C / 255)
+    static let onVolt = Color(red: 0x11 / 255, green: 0x11 / 255, blue: 0x11 / 255)
 }
 
 /// De twee gestileerde zeilen uit het logo van het forum (zelfde paden als art/iconen, in een vlak van 108 × 108).
@@ -98,36 +205,113 @@ struct ForumLogoTitle: View {
     }
 }
 
-/// Grijs kopje met witte tekst en ronde bovenhoeken, zoals de tabbladen van de site.
+/// Kopje boven een lijst. Classic: grijze balk met witte tekst en ronde bovenhoeken, zoals de tabbladen van de
+/// site. Clean: gewone tekst in het accent. Lime: vet in de tekstkleur.
 struct SectionLabel: View {
     let text: String
+    @Environment(\.appStyle) private var style
 
     var body: some View {
-        Text(text)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(Color.zfOnTab)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(Color.zfTab, in: UnevenRoundedRectangle(topLeadingRadius: 6, topTrailingRadius: 6))
+        switch style {
+        case .classic:
+            Text(text)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(ZfColor.zfOnTab)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(ZfColor.zfTab, in: UnevenRoundedRectangle(topLeadingRadius: 6, topTrailingRadius: 6))
+        case .clean:
+            Text(text)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(ZfColor.zfBlue)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, 4).padding(.bottom, 2)
+        case .lime:
+            Text(text)
+                .font(.headline)
+                .foregroundStyle(ZfColor.zfText)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, 6).padding(.bottom, 2)
+        }
     }
 }
 
 extension View {
-    /// Blauwe kopbalk met witte titel en knoppen, zoals de kop van de website.
-    func zfBar() -> some View {
+    /// Kopbalk: blauw met witte titel en knoppen bij Classic (zoals de kop van de website), anders in de achtergrondkleur.
+    func zfBar() -> some View { modifier(ZfBar()) }
+
+    /// Lijst in de huisstijl: achtergrond van de stijl, rijen of kaarten erop.
+    func zfListBackground() -> some View {
+        scrollContentBackground(.hidden).background(ZfColor.zfBackground)
+            // Weinig ruimte tussen de kopbalk en het eerste kopje (dat zelf 4 punten afstand houdt).
+            .contentMargins(.top, 0, for: .scrollContent)
+    }
+}
+
+private struct ZfBar: ViewModifier {
+    @Environment(\.appStyle) private var style
+
+    func body(content: Content) -> some View {
         #if os(iOS)
-        toolbarBackground(Color.zfBar, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
-            .toolbarColorScheme(.dark, for: .navigationBar)
+        if style == .classic {
+            content
+                .toolbarBackground(ZfColor.zfBar, for: .navigationBar)
+                .toolbarBackground(.visible, for: .navigationBar)
+                .toolbarColorScheme(.dark, for: .navigationBar)
+        } else {
+            content
+                .toolbarBackground(ZfColor.zfBar, for: .navigationBar)
+                .toolbarBackground(.visible, for: .navigationBar)
+        }
         #else
-        self
+        content
         #endif
     }
+}
 
-    /// Lijst in de huisstijl: lichtgrijze achtergrond, witte rijen zonder losse kaarten.
-    func zfListBackground() -> some View {
-        scrollContentBackground(.hidden).background(Color.zfBackground)
-            // Weinig ruimte tussen de kopbalk en het eerste grijze kopje (dat zelf 4 punten afstand houdt).
-            .contentMargins(.top, 0, for: .scrollContent)
+/// Lime: het zeillogo in limoengeel op een zwart rondje (in het donker andersom), met "zeilersforum".
+struct LimeLogoTitle: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let dark = scheme == .dark
+        HStack(spacing: 10) {
+            Circle().fill(dark ? Color.volt : Color.onVolt)
+                .frame(width: 34, height: 34)
+                .overlay(SailsShape().fill(dark ? Color.onVolt : Color.volt).frame(width: 17, height: 22))
+            Text("zeilersforum").font(.headline).foregroundStyle(ZfColor.zfText)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Zeilersforum")
+    }
+}
+
+extension View {
+    /// Lime: bovenaan elk tabblad het logo met "zeilersforum"; welk tabblad open is, staat al in het zwevende menu.
+    func limeTabLogo() -> some View { modifier(LimeTabLogo()) }
+
+    /// Lime: ruimte onderaan voor het zwevende menu, en de gewone tabbladbalk weg.
+    func limeFloatingNavSpace() -> some View { modifier(LimeFloatingNavSpace()) }
+}
+
+private struct LimeTabLogo: ViewModifier {
+    @Environment(\.appStyle) private var style
+    func body(content: Content) -> some View {
+        content.toolbar {
+            if style == .lime { ToolbarItem(placement: .principal) { LimeLogoTitle() } }
+        }
+    }
+}
+
+private struct LimeFloatingNavSpace: ViewModifier {
+    @Environment(\.appStyle) private var style
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content
+            .toolbar(style == .lime ? .hidden : .automatic, for: .tabBar)
+            .safeAreaPadding(.bottom, style == .lime ? 60 : 0)
+        #else
+        content.safeAreaPadding(.bottom, style == .lime ? 60 : 0)
+        #endif
     }
 }

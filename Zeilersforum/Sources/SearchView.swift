@@ -104,7 +104,7 @@ struct SearchRow: View {
                 Text("·")
                 Text(result.dateAgo.isEmpty ? result.date : result.dateAgo)
                 Spacer()
-                Text(result.category).foregroundStyle(Color.zfBlue).lineLimit(1)
+                Text(result.category).foregroundStyle(ZfColor.zfBlue).lineLimit(1)
             }
             .font(.caption).foregroundStyle(.secondary)
         }

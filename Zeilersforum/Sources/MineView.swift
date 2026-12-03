@@ -83,7 +83,7 @@ struct AccountAndSettingsButtons: ViewModifier {
                 }
             } label: {
                 Avatar(url: app.status.avatar, size: 28)
-                    .overlay(Circle().stroke(Color.accentColor, lineWidth: 1.5))
+                    .overlay(Circle().stroke(ZfColor.zfBlue, lineWidth: 1.5))
                     .accessibilityLabel("Account (\(user))")
             }
         } else {
@@ -190,6 +190,7 @@ struct SettingsView: View {
     @AppStorage(Settings.editorToolbarTopKey) private var toolbarTop = false
     @AppStorage(Settings.recentPeriodKey) private var periodRaw = RecentPeriod.sinceLastVisit.rawValue
     @AppStorage(Settings.themeModeKey) private var themeRaw = ThemeMode.system.rawValue
+    @AppStorage(Settings.appStyleKey) private var styleRaw = AppStyle.classic.rawValue
     @Environment(AppModel.self) private var app
     /// Ruimte die de cache inneemt (bytes); nil = nog aan het tellen.
     @State private var cacheSize: Int?
@@ -198,92 +199,168 @@ struct SettingsView: View {
 
     private var period: RecentPeriod { RecentPeriod(rawValue: periodRaw) ?? .sinceLastVisit }
 
+    @State private var showLogin = false
+    @State private var confirmLogout = false
+    @State private var chooseIcon = false
+
+    private var style: AppStyle { AppStyle(rawValue: styleRaw) ?? .classic }
+    private var order: PostOrder { PostOrder(rawValue: orderRaw) ?? .oldestFirst }
+    private var imageMode: ImageMode { ImageMode(rawValue: imageRaw) ?? .always }
+
+    // Vier groepen, elk met een kop met pictogram en een eigen kaart, zoals SettingsScreen in de Android-app.
     var body: some View {
-        Form {
-            Section {
-                Picker("Periode", selection: $periodRaw) {
-                    ForEach(RecentPeriod.allCases) { Text($0.label).tag($0.rawValue) }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                SettingsGroup(title: "Uiterlijk", icon: "paintpalette") {
+                    SettingLabel("Stijl")
+                    HStack(spacing: 8) {
+                        ForEach(AppStyle.allCases) { st in
+                            StyleCard(style: st, selected: st == style) { styleRaw = st.rawValue }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    SettingHint(style.summary)
+
+                    SettingLabel("Licht of donker")
+                    Picker("Licht of donker", selection: $themeRaw) {
+                        Text("Systeem").tag(ThemeMode.system.rawValue)
+                        Text("Licht").tag(ThemeMode.light.rawValue)
+                        Text("Donker").tag(ThemeMode.dark.rawValue)
+                    }
+                    .pickerStyle(.segmented).labelsHidden().padding(.horizontal, 16)
+                    SettingHint("Geldt voor elke stijl")
+
+                    SettingRow(title: "App-icoon", subtitle: "Twaalf varianten met de twee zeilen", systemImage: "app.badge") { chooseIcon = true }
                 }
-            } header: {
-                Text("Recente discussies")
-            } footer: {
-                Text(period == .sinceLastVisit ? "Sinds je laatste bezoek (standaard op de site)."
-                     : period == .all ? "Alle discussies, ook heel oude."
-                     : "Discussies van de afgelopen \(period.label.lowercased()).")
-            }
-            Section {
-                Picker("Volgorde", selection: $orderRaw) {
-                    ForEach(PostOrder.allCases) { Text($0.label).tag($0.rawValue) }
-                }
-                Toggle("Verder waar je was (oud → nieuw)", isOn: $resumeOldest)
-                Toggle("Verder waar je was (nieuw → oud)", isOn: $resumeNewest)
-            } header: {
-                Text("Berichten sorteren")
-            } footer: {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Met 'verder waar je was' opent een onderwerp weer bij het bericht waar je was gebleven. Met de pijlen linksonder ga je naar het begin of het einde.")
+
+                SettingsGroup(title: "Lezen", icon: "book") {
+                    Menu {
+                        Picker("Recente discussies", selection: $periodRaw) {
+                            ForEach(RecentPeriod.allCases) { Text($0.label).tag($0.rawValue) }
+                        }
+                    } label: {
+                        SettingRowLabel(title: "Recente discussies",
+                                        subtitle: period == .sinceLastVisit ? "Sinds je laatste bezoek (standaard op de site)"
+                                            : period == .all ? "Alle discussies, ook heel oude"
+                                            : "Van de afgelopen \(period.label.lowercased())",
+                                        trailing: "chevron.up.chevron.down")
+                    }
+                    .buttonStyle(.plain)
+
+                    SettingLabel("Berichten sorteren")
+                    Picker("Berichten sorteren", selection: $orderRaw) {
+                        Text("Oud → nieuw").tag(PostOrder.oldestFirst.rawValue)
+                        Text("Nieuw → oud").tag(PostOrder.newestFirst.rawValue)
+                    }
+                    .pickerStyle(.segmented).labelsHidden().padding(.horizontal, 16)
+                    SettingHint(order == .newestFirst ? "Het nieuwste bericht van een onderwerp staat bovenaan"
+                                : "Het eerste bericht van een onderwerp staat bovenaan, het nieuwste onderaan")
+
+                    SettingLabel("Verder waar je was gebleven", top: 16)
+                    SettingHint("Een onderwerp opent bij je laatste plek in plaats van bij het begin.", bottom: 2)
+                    CheckRow(title: "Bij oud → nieuw", isOn: $resumeOldest)
                     if resumeOldest {
-                        Text("Zijn er bij oud → nieuw sinds je vorige bezoek nieuwe berichten, dan opent het onderwerp bij wat het eerst komt: waar je was gebleven, of het eerste nieuwe bericht. Verliet je het onderwerp halverwege, dan begin je dus waar je was en kom je vanzelf bij de nieuwe berichten (met het label Nieuw). Had je alles gelezen, dan begin je bij het eerste nieuwe bericht. Staat het uit, dan opent het onderwerp altijd bij het eerste nieuwe bericht.")
+                        CheckHint("Met nieuwe berichten sinds je vorige bezoek opent het bij wat het eerst komt: je laatste plek of het eerste nieuwe bericht.")
                     }
-                }
-            }
-            Section {
-                Picker("Opmaakbalk", selection: $toolbarTop) {
-                    Text("Onderaan").tag(false)
-                    Text("Bovenaan").tag(true)
-                }
-            } header: {
-                Text("Berichtveld")
-            } footer: {
-                Text(toolbarTop ? "Bovenaan het scherm, boven het berichtveld." : "Direct boven het toetsenbord, bij je duim.")
-            }
-            Section {
-                Toggle("Threads kunnen verbergen", isOn: $hideTopics)
-                if !app.hidden.items.isEmpty {
-                    NavigationLink(value: Route.hiddenTopics) {
-                        LabeledContent("Verborgen threads", value: "\(app.hidden.items.count)")
+                    CheckRow(title: "Bij nieuw → oud", isOn: $resumeNewest)
+                    if resumeNewest {
+                        CheckHint("Nieuwe berichten sinds je vorige bezoek staan dan boven je leesplek.")
                     }
+
+                    SettingLabel("Foto's in berichten", top: 12)
+                    Picker("Foto's in berichten", selection: $imageRaw) {
+                        Text("Altijd").tag(ImageMode.always.rawValue)
+                        Text("Alleen wifi").tag(ImageMode.wifiOnly.rawValue)
+                        Text("Na tikken").tag(ImageMode.onTap.rawValue)
+                    }
+                    .pickerStyle(.segmented).labelsHidden().padding(.horizontal, 16)
+                    SettingHint(imageMode == .always ? "Foto's verschijnen meteen in het bericht"
+                                : imageMode == .wifiOnly ? "Op mobiele data verschijnt een knop \"Foto bekijken\""
+                                : "Foto's pas laden als je erop tikt; bespaart data")
+
+                    // Threads verbergen: een eigen vak, zodat duidelijk is wat het doet.
+                    VStack(alignment: .leading, spacing: 0) {
+                        Toggle(isOn: $hideTopics) {
+                            HStack(alignment: .top, spacing: 14) {
+                                Image(systemName: "eye.slash").foregroundStyle(ZfColor.zfSecondary).frame(width: 24)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Threads verbergen").foregroundStyle(ZfColor.zfText)
+                                    Text("Zet een doorgestreept oogje bij elk onderwerp. Tik erop en de thread verdwijnt uit Recent, Forum en Mijn onderwerpen.")
+                                        .font(.footnote).foregroundStyle(ZfColor.zfSecondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        }
+                        .padding(14)
+                        if !app.hidden.items.isEmpty {
+                            NavigationLink(value: Route.hiddenTopics) {
+                                SettingRowLabel(title: "Verborgen threads (\(app.hidden.items.count))", subtitle: "Bekijken of weer tonen",
+                                                trailing: "chevron.right", indent: 38)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .background(ZfColor.zfChip.opacity(0.6), in: RoundedRectangle(cornerRadius: 16))
+                    .padding(.horizontal, 12).padding(.vertical, 8)
                 }
-            } header: {
-                Text("Threads verbergen")
-            } footer: {
-                Text("Met het doorgestreepte oog (of naar links vegen) haal je een thread weg uit Recent, de categorieën en Mijn. Uit: alles wordt weer getoond, maar de app onthoudt wat je verborg.")
-            }
-            Section("App-icoon") {
-                AppIconPicker()
-            }
-            Section("Weergave") {
-                Picker("Weergave", selection: $themeRaw) {
-                    ForEach(ThemeMode.allCases) { Text($0.label).tag($0.rawValue) }
+
+                SettingsGroup(title: "Schrijven", icon: "pencil") {
+                    SettingLabel("Opmaakbalk")
+                    Picker("Opmaakbalk", selection: $toolbarTop) {
+                        Text("Onderaan").tag(false)
+                        Text("Bovenaan").tag(true)
+                    }
+                    .pickerStyle(.segmented).labelsHidden().padding(.horizontal, 16)
+                    SettingHint(toolbarTop ? "Bovenaan het scherm, boven het berichtveld" : "Direct boven het toetsenbord, bij je duim")
                 }
-                .pickerStyle(.inline)
-                .labelsHidden()
-            }
-            Section("Foto's in berichten") {
-                Picker("Laden", selection: $imageRaw) {
-                    ForEach(ImageMode.allCases) { Text($0.label).tag($0.rawValue) }
+
+                SettingsGroup(title: "Account en app", icon: "person") {
+                    if let user = app.status.username {
+                        SettingRow(title: user, subtitle: "Tik om uit te loggen", systemImage: "person.crop.circle.fill") { confirmLogout = true }
+                    } else {
+                        SettingRow(title: "Niet ingelogd", subtitle: "Tik om in te loggen", systemImage: "person.crop.circle") { showLogin = true }
+                    }
+                    SettingRow(title: "Cache legen",
+                               subtitle: cleared ? "Geleegd. Pagina's en foto's worden opnieuw van het forum gehaald."
+                                   : "Bewaard: " + (cacheSize.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? "…")
+                                   + ". Alleen opgehaalde pagina's en foto's; je blijft ingelogd.",
+                               systemImage: "trash") { Task { await clearCache() } }
+                        .disabled(clearing)
+                    Link(destination: URL(string: "https://zeilersforum.nl")!) {
+                        SettingRowLabel(title: "zeilersforum.nl",
+                                        subtitle: "Versie " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–"),
+                                        systemImage: "safari", trailing: "arrow.up.right")
+                    }
+                    .buttonStyle(.plain)
+                    SettingHint("Deze app is vrije software onder de Mozilla Public License 2.0 (MPL-2.0). De naam Zeilersforum, het logo en de inhoud van het forum zijn van het forum.")
                 }
             }
-            Section {
-                LabeledContent("Bewaard", value: cacheSize.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? "…")
-                Button("Cache legen") { Task { await clearCache() } }
-                    .disabled(clearing)
-            } header: {
-                Text("Cache")
-            } footer: {
-                Text(cleared ? "De cache is geleegd. Pagina's en foto's worden opnieuw van het forum gehaald."
-                     : "Opgehaalde forumpagina's en foto's, zodat ze meteen te zien zijn. Legen wist alleen die; je blijft ingelogd en je instellingen blijven staan.")
-            }
-            Section("Over") {
-                LabeledContent("Versie", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–")
-                Link("zeilersforum.nl", destination: URL(string: "https://zeilersforum.nl")!)
-                Text("Deze app is vrije software onder de Mozilla Public License 2.0 (MPL-2.0). De naam Zeilersforum, het logo en de inhoud van het forum zijn van het forum.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
+            .padding(.bottom, 24)
         }
+        .background(ZfColor.zfBackground)
         .readingTextSize()
         .navigationTitle("Instellingen")
         .task { await measureCache() }
+        .sheet(isPresented: $showLogin) { LoginView() }
+        .sheet(isPresented: $chooseIcon) {
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Het icoon op je beginscherm verandert meteen; iOS meldt dat even.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        AppIconPicker()
+                    }
+                    .padding()
+                }
+                .navigationTitle("App-icoon")
+                .inlineTitle()
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Klaar") { chooseIcon = false } } }
+            }
+            .presentationDetents([.medium, .large])
+        }
+        .confirmationDialog("Uitloggen?", isPresented: $confirmLogout, titleVisibility: .visible) {
+            Button("Uitloggen", role: .destructive) { Task { await app.client.logout() } }
+        } message: { Text("Je gebruikersnaam en wachtwoord worden van dit toestel gewist.") }
     }
 
     /// Bewaarde forumpagina's plus de foto's en avatars op schijf. Die laatste geteld in de map zelf:
@@ -397,12 +474,12 @@ struct AppIconPicker: View {
                             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                    .stroke(icon == current ? Color.accentColor : .clear, lineWidth: 3)
+                                    .stroke(icon == current ? AnyShapeStyle(ZfColor.zfBlue) : AnyShapeStyle(Color.clear), lineWidth: 3)
                                     .padding(-4)
                             )
                         Text(icon.label)
                             .font(.caption2)
-                            .foregroundStyle(icon == current ? Color.accentColor : .secondary)
+                            .foregroundStyle(icon == current ? AnyShapeStyle(ZfColor.zfBlue) : AnyShapeStyle(.secondary))
                             .lineLimit(1)
                     }
                 }
@@ -439,5 +516,228 @@ struct AppIconPicker: View {
         #else
         current = icon
         #endif
+    }
+}
+
+// MARK: - Onderdelen van de instellingen
+
+/// Een groep instellingen: kop met pictogram, daaronder alles in een eigen kaart.
+private struct SettingsGroup<Content: View>: View {
+    let title: String
+    let icon: String
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(ZfColor.zfOnChip)
+                .frame(width: 32, height: 32)
+                .background(ZfColor.zfChip, in: Circle())
+            Text(title).font(.title3.weight(.semibold)).foregroundStyle(ZfColor.zfText)
+        }
+        .padding(.horizontal, 16).padding(.top, 20).padding(.bottom, 8)
+        VStack(alignment: .leading, spacing: 0) { content() }
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(ZfColor.zfRow, in: RoundedRectangle(cornerRadius: 20))
+            .overlay(RoundedRectangle(cornerRadius: 20).stroke(ZfColor.zfSeparator, lineWidth: 0.5))
+            .padding(.horizontal, 12)
+    }
+}
+
+/// Naam van een instelling boven een rij knoppen of kaartjes.
+private struct SettingLabel: View {
+    let text: String
+    var top: CGFloat = 8
+    init(_ text: String, top: CGFloat = 8) { self.text = text; self.top = top }
+    var body: some View {
+        Text(text).foregroundStyle(ZfColor.zfText)
+            .padding(.horizontal, 16).padding(.top, top).padding(.bottom, 8)
+    }
+}
+
+/// Korte uitleg onder een keuze.
+private struct SettingHint: View {
+    let text: String
+    var bottom: CGFloat = 8
+    init(_ text: String, bottom: CGFloat = 8) { self.text = text; self.bottom = bottom }
+    var body: some View {
+        Text(text).font(.footnote).foregroundStyle(ZfColor.zfSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, bottom)
+    }
+}
+
+/// Uitleg van één regel direct onder een vinkje.
+private struct CheckHint: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Text(text).font(.footnote).foregroundStyle(ZfColor.zfSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.leading, 52).padding(.trailing, 16).padding(.bottom, 6)
+            .padding(.top, -6)
+    }
+}
+
+/// Vinkje met tekst, compact, zodat de vinkjes en hun uitleg bij elkaar blijven.
+private struct CheckRow: View {
+    let title: String
+    @Binding var isOn: Bool
+    var body: some View {
+        Button { isOn.toggle() } label: {
+            HStack(spacing: 14) {
+                Image(systemName: isOn ? "checkmark.square.fill" : "square")
+                    .font(.title3)
+                    .foregroundStyle(isOn ? AnyShapeStyle(ZfColor.zfBlue) : AnyShapeStyle(ZfColor.zfOutline))
+                    .frame(width: 24)
+                Text(title).foregroundStyle(ZfColor.zfText)
+                Spacer(minLength: 0)
+            }
+            .frame(minHeight: 44)
+            .padding(.horizontal, 14)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+
+/// Een regel met titel en uitleg (en eventueel een pictogram links en een teken rechts).
+private struct SettingRowLabel: View {
+    let title: String
+    var subtitle: String? = nil
+    var systemImage: String? = nil
+    var trailing: String? = "chevron.right"
+    var indent: CGFloat = 0
+
+    var body: some View {
+        HStack(spacing: 14) {
+            if let systemImage {
+                Image(systemName: systemImage).font(.title3).foregroundStyle(ZfColor.zfSecondary).frame(width: 24)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).foregroundStyle(ZfColor.zfText)
+                if let subtitle {
+                    Text(subtitle).font(.footnote).foregroundStyle(ZfColor.zfSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.leading, indent)
+            Spacer(minLength: 0)
+            if let trailing {
+                Image(systemName: trailing).font(.footnote.weight(.semibold)).foregroundStyle(ZfColor.zfOutline)
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 10)
+        .contentShape(Rectangle())
+    }
+}
+
+private struct SettingRow: View {
+    let title: String
+    var subtitle: String? = nil
+    var systemImage: String? = nil
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) { SettingRowLabel(title: title, subtitle: subtitle, systemImage: systemImage) }
+            .buttonStyle(.plain)
+    }
+}
+
+/// Kaartje met een klein voorbeeld van een stijl, in licht of donker zoals nu gekozen. De kleuren zijn vast, zodat
+/// je ziet hoe de stijl eruitziet, welke stijl er nu ook aan staat.
+private struct StyleCard: View {
+    let style: AppStyle
+    let selected: Bool
+    let action: () -> Void
+    @Environment(\.colorScheme) private var scheme
+
+    private func c(_ light: UInt32, _ dark: UInt32) -> Color { ZfPair(light, dark).color(scheme) }
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                preview
+                    .frame(height: 84)
+                    .frame(maxWidth: .infinity)
+                    .background(background)
+                    .clipShape(RoundedRectangle(cornerRadius: 9))
+                    .overlay {
+                        if style == .classic && scheme == .light {
+                            RoundedRectangle(cornerRadius: 9).stroke(Color(white: 0xDD / 255), lineWidth: 0.5)
+                        }
+                    }
+                Text(style.label).font(.subheadline.weight(selected ? .bold : .medium)).foregroundStyle(ZfColor.zfText)
+            }
+            .padding(6)
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(selected ? AnyShapeStyle(ZfColor.zfBlue) : AnyShapeStyle(ZfColor.zfSeparator),
+                                                              lineWidth: selected ? 2 : 0.5))
+            .contentShape(RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Stijl \(style.label)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var background: Color {
+        switch style {
+        case .classic: c(0xFFFFFF, 0x16191C)
+        case .clean: c(0xEFEDF4, 0x121318)
+        case .lime: c(0xEFEEEA, 0x0A0A0A)
+        }
+    }
+
+    private var card: Color {
+        switch style {
+        case .classic: c(0xF2F2F2, 0x1D2125)
+        case .clean: c(0xFFFFFF, 0x29292F)
+        case .lime: c(0xFFFFFF, 0x161616)
+        }
+    }
+
+    @ViewBuilder private var preview: some View {
+        let small = RoundedRectangle(cornerRadius: 5)
+        switch style {
+        case .classic:
+            VStack(spacing: 5) {
+                c(0x5388B4, 0x3F6E96).frame(height: 18)
+                VStack(spacing: 5) {
+                    c(0x737373, 0x555B60).frame(height: 9)
+                    ForEach(0..<3, id: \.self) { _ in card.frame(height: 7) }
+                }
+                .padding(.horizontal, 5)
+                Spacer(minLength: 0)
+            }
+        case .clean:
+            VStack(spacing: 4) {
+                ForEach(0..<3, id: \.self) { i in
+                    card.frame(height: 20).clipShape(small)
+                        .overlay(alignment: .topLeading) {
+                            c(0x515B92, 0xBAC3FF).frame(width: i == 1 ? 26 : 34, height: 4).padding(.leading, 5).padding(.top, 5)
+                        }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(5)
+        case .lime:
+            VStack(spacing: 4) {
+                GeometryReader { g in
+                    HStack(spacing: 3) {
+                        Color.volt.frame(width: (g.size.width - 3) * 1.3 / 2.3).clipShape(small)
+                        c(0x111111, 0x2A2A2A).clipShape(small)
+                    }
+                }
+                .frame(height: 20)
+                HStack(spacing: 3) {
+                    c(0xEEF5C6, 0x262C12).frame(height: 20).clipShape(small)
+                    card.frame(height: 20).clipShape(small)
+                }
+                c(0x111111, 0x2A2A2A).frame(width: 40, height: 9).clipShape(small)
+                Spacer(minLength: 0)
+            }
+            .padding(5)
+        }
     }
 }

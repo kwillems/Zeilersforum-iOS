@@ -3,7 +3,10 @@
 App voor [zeilersforum.nl](https://zeilersforum.nl) op iPhone en iPad. De Android-versie staat in een eigen repo, [Zeilersforum](https://github.com/kwillems/Zeilersforum). Daar is uitgezocht hoe het forum werkt. Deze app gebruikt dezelfde aanpak, vertaald naar Swift.
 
 ## Functies
-- Huisstijl van de site, zoals de Android-app: blauwe kopbalk met het zeillogo, grijze kopjes, titels in het forumblauw op witte rijen, vastgezette onderwerpen lichtgeel; ook een donkere versie. Links in elke rij het aantal reacties zoals de site het toont (bijv. "10.1K"), rechts het aantal keer bekeken
+- Drie stijlen, zoals de Android-app (Instellingen → Uiterlijk), elk licht, donker of volgens het systeem:
+  - **Classic** (standaard): de huisstijl van de site, met blauwe kopbalk en zeillogo, grijze kopjes, titels in het forumblauw op witte rijen en vastgezette onderwerpen lichtgeel. Links in elke rij staat het aantal reacties zoals de site het toont (bijv. "10.1K"), rechts het aantal keer bekeken
+  - **Clean**: rustig, met losse kaarten en een zacht blauwpaars accent
+  - **Lime**: tegels op gebroken wit of diep zwart (op de iPad rechtop 2 naast elkaar, liggend 3), een tegel met nieuwe berichten zachtgeel met groot "+N", limoengeel accent, een zwevende menubalk, en bovenaan Recent een begroeting met "Nieuw in jouw onderwerpen", privéberichten en Mijn onderwerpen
 - Tabbladen **Recent** (Recente discussies, periode instelbaar), **Forum** (categorieën en subcategorieën), **Zoeken** (hele bericht of alleen titels; afgelopen jaar of alles) en **Mijn** (meegedaan, zelf gestart, privéberichten, instellingen)
 - Onderwerpen lezen met foto's, citaten, tabellen, smileys (als emoji), video-links en bijlagen; pagina's laden vanzelf bij tijdens het scrollen, omlaag én omhoog
 - Volgorde **oud → nieuw** of **nieuw → oud**, "verder waar je was gebleven", naar een bepaalde pagina, of met de pijlen linksonder in één keer naar het begin of het einde (ook bij heel lange onderwerpen). Zijn er nieuwe berichten, dan opent een onderwerp (bij oud → nieuw, met "verder waar je was" aan) bij wat het eerst komt: waar je was gebleven of het eerste nieuwe bericht
@@ -21,6 +24,7 @@ App voor [zeilersforum.nl](https://zeilersforum.nl) op iPhone en iPad. De Androi
 - Een categorie wordt al opgehaald zodra je hem aanraakt, niet pas bij loslaten
 - Forumlinks in berichten openen in de app
 - Instelbaar app-icoon (twaalf varianten met de twee zeilen, dezelfde als op Android) via Instellingen → App-icoon
+- Instellingen in vier groepen: Uiterlijk, Lezen, Schrijven, en Account en app
 - iPad: de berichten blijven op een leesbare breedte
 
 

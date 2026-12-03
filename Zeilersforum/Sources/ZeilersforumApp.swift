@@ -5,6 +5,7 @@ import ZeilersforumKit
 struct ZeilersforumApp: App {
     @State private var app = AppModel()
     @AppStorage(Settings.themeModeKey) private var themeRaw = ThemeMode.system.rawValue
+    @AppStorage(Settings.appStyleKey) private var styleRaw = AppStyle.classic.rawValue
 
     init() {
         // Ruime cache voor foto's en avatars (AsyncImage gebruikt URLSession.shared).
@@ -16,8 +17,10 @@ struct ZeilersforumApp: App {
             RootView()
                 .detectWideScreen()
                 .environment(app)
-                .tint(.zfBlue)
+                .tint(ZfColor.zfBlue)
+                .environment(\.appStyle, AppStyle(rawValue: styleRaw) ?? .classic)
                 .preferredColorScheme((ThemeMode(rawValue: themeRaw) ?? .system).colorScheme)
+                .statusBarForStyle(AppStyle(rawValue: styleRaw) ?? .classic)
         }
     }
 }
@@ -63,12 +66,14 @@ enum Route: Hashable {
 
 struct RootView: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.appStyle) private var style
     @State private var tab = Tab.recent
 
     enum Tab: Hashable { case recent, forum, search, mine, messages }
 
     var body: some View {
         TabView(selection: $tab) {
+            Group {
             TabStack { RecentView().accountAndSettingsButtons() }
                 .tabItem { Label("Recent", systemImage: "clock") }
                 .tag(Tab.recent)
@@ -85,8 +90,64 @@ struct RootView: View {
                 .tabItem { Label("Berichten", systemImage: "envelope") }
                 .badge(app.status.pmUnread ?? 0)
                 .tag(Tab.messages)
+            }
+            .environment(\.selectTab, { tab = $0 })
         }
         .tabBarAtBottom()
+        .overlay(alignment: .bottom) {
+            // Lime: geen gewone tabbladbalk, maar een zwevende donkere pil.
+            if style == .lime {
+                FloatingNav(selected: $tab, pmUnread: app.status.pmUnread ?? 0)
+                    .padding(.bottom, 4)
+            }
+        }
+    }
+}
+
+/// Zwevende menubalk van Lime: een donkere pil met pictogrammen; het gekozen tabblad limoengeel met naam.
+private struct FloatingNav: View {
+    @Binding var selected: RootView.Tab
+    let pmUnread: Int
+    @Environment(\.colorScheme) private var scheme
+
+    private let tabs: [(RootView.Tab, String, String)] = [
+        (.recent, "Recent", "clock"), (.forum, "Forum", "list.bullet.rectangle"), (.search, "Zoeken", "magnifyingglass"),
+        (.mine, "Mijn", "person"), (.messages, "Berichten", "envelope"),
+    ]
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(tabs, id: \.0) { t, label, icon in
+                let sel = t == selected
+                Button { selected = t } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: sel && icon != "magnifyingglass" ? icon + ".fill" : icon)
+                            .font(.system(size: 18, weight: .medium))
+                            .overlay(alignment: .topTrailing) {
+                                if t == .messages && pmUnread > 0 {
+                                    Text("\(pmUnread)").font(.caption2.bold()).foregroundStyle(.white)
+                                        .padding(.horizontal, 5).padding(.vertical, 1)
+                                        .background(.red, in: Capsule())
+                                        .offset(x: 10, y: -8)
+                                }
+                            }
+                        if sel { Text(label).font(.subheadline.weight(.semibold)) }
+                    }
+                    .foregroundStyle(sel ? Color.onVolt : Color(white: 0x9A / 255))
+                    .padding(.horizontal, sel ? 14 : 11)
+                    .frame(height: 44)
+                    .background(sel ? Color.volt : .clear, in: Capsule())
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(label)
+                .accessibilityAddTraits(sel ? [.isSelected, .isButton] : .isButton)
+            }
+        }
+        .padding(6)
+        .background(Color(white: scheme == .dark ? 0x1C / 255 : 0x11 / 255), in: Capsule())
+        .shadow(color: .black.opacity(0.25), radius: 6, y: 3)
+        .animation(.easeOut(duration: 0.15), value: selected)
     }
 }
 
@@ -99,6 +160,8 @@ struct TabStack<Root: View>: View {
     var body: some View {
         NavigationStack(path: $path) {
             root()
+                .limeTabLogo()
+                .limeFloatingNavSpace()
                 .zfBar()
                 .navigationDestination(for: Route.self) { route in
                     Group {
@@ -112,6 +175,7 @@ struct TabStack<Root: View>: View {
                     case .hiddenTopics: HiddenTopicsView()
                     }
                     }
+                    .limeFloatingNavSpace()
                     .zfBar()
                 }
         }
@@ -129,15 +193,11 @@ struct TabStack<Root: View>: View {
     }
 }
 
-extension Color {
-    /// Het blauw van het forum.
-    /// Het blauw van het forum; in donkere weergave lichter (AccentColor in Assets.xcassets).
-    static let zfBlue = Color("AccentColor")
-}
-
 extension EnvironmentValues {
     /// Naar een scherm gaan binnen het huidige tabblad.
     @Entry var navigate: (Route) -> Void = { _ in }
+    /// Naar een ander tabblad gaan.
+    @Entry var selectTab: (RootView.Tab) -> Void = { _ in }
 }
 
 /// Een rij die naar een scherm gaat. Eerst [before] (om alvast te beginnen met ophalen), dan navigeren.

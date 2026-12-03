@@ -18,6 +18,8 @@ enum Settings {
     static let editorToolbarTopKey = "editorToolbarTop"
     /// Weergave: "system" (iOS volgen), "light" of "dark".
     static let themeModeKey = "themeMode"
+    /// Classic, Clean of Lime.
+    static let appStyleKey = "appStyle"
 }
 
 /// Periode van "Recente discussies"; de waarde is wat de site in de keuzelijst gebruikt (sel=…).

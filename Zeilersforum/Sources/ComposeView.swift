@@ -153,7 +153,7 @@ struct ComposeView: View {
                 .padding(.horizontal).padding(.vertical, 8)
                 .background(.orange.opacity(0.15))
             } else {
-                ProgressView().progressViewStyle(.linear).tint(.accentColor)
+                ProgressView().progressViewStyle(.linear).tint(ZfColor.zfBlue)
             }
         }
     }

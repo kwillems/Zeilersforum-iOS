@@ -332,7 +332,7 @@ struct TopicView: View {
                 .shadow(color: .black.opacity(0.15), radius: 3, y: 1)
         }
         .buttonStyle(.plain)
-        .foregroundStyle(Color.zfBlue)
+        .foregroundStyle(ZfColor.zfBlue)
         .accessibilityLabel(label)
     }
 
@@ -866,7 +866,7 @@ struct PostView: View {
             .background {
                 if glow > 0 {
                     RoundedRectangle(cornerRadius: 12)
-                        .fill(Color.zfBlue.opacity(0.3 * glow))
+                        .fill(ZfColor.zfBlue.opacity(0.3 * glow))
                         .padding(-8)
                 }
             }
@@ -938,12 +938,12 @@ struct PostTag: View {
         Text(text)
             .font(.caption2.weight(.semibold))
             .padding(.horizontal, 6).padding(.vertical, 2)
-            .foregroundStyle(filled ? Color.white : Color.zfBlue)
+            .foregroundStyle(filled ? ZfColor.zfOnAccent : ZfColor.zfBlue)
             .background {
                 if filled {
-                    RoundedRectangle(cornerRadius: 6).fill(Color.zfBlue)
+                    RoundedRectangle(cornerRadius: 6).fill(ZfColor.zfBlue)
                 } else {
-                    RoundedRectangle(cornerRadius: 6).stroke(Color.zfBlue, lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 6).stroke(ZfColor.zfBlue, lineWidth: 1)
                 }
             }
     }

@@ -23,7 +23,7 @@ struct BlocksView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
                         .overlay(alignment: .leading) {
-                            Rectangle().fill(Color.zfBlue.opacity(0.6)).frame(width: 3)
+                            Rectangle().fill(ZfColor.zfBlue.opacity(0.6)).frame(width: 3)
                                 .clipShape(RoundedRectangle(cornerRadius: 1.5))
                         }
                 case .video(let url):

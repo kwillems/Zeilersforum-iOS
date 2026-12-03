@@ -4,6 +4,7 @@ import ZeilersforumKit
 /// Tabblad Recent: "Recente discussies" met een instelbare periode.
 struct RecentView: View {
     @AppStorage(Settings.recentPeriodKey) private var periodRaw = RecentPeriod.sinceLastVisit.rawValue
+    @Environment(\.appStyle) private var style
 
     private var period: RecentPeriod { RecentPeriod(rawValue: periodRaw) ?? .sinceLastVisit }
 
@@ -12,10 +13,11 @@ struct RecentView: View {
                       title: "Recent",
                       sectionTitle: period == .sinceLastVisit ? "Recente discussies"
                                                               : "Recente discussies · \(period.label.lowercased())",
-                      logoTitle: true)
+                      logoTitle: true, limeHeader: true)
             .id(period)
             .toolbar {
-                ToolbarItem(placement: .primaryAction) {
+                // Lime: de periode staat in de kop van de lijst zelf.
+                if style != .lime { ToolbarItem(placement: .primaryAction) {
                     Menu {
                         Picker("Periode", selection: $periodRaw) {
                             ForEach(RecentPeriod.allCases) { Text($0.label).tag($0.rawValue) }
@@ -23,7 +25,7 @@ struct RecentView: View {
                     } label: {
                         Label("Periode", systemImage: "calendar")
                     }
-                }
+                } }
             }
     }
 }
@@ -39,8 +41,16 @@ struct TopicListView: View {
     var logoTitle = false
     var isCategory = false
     var needsLogin = false
+    /// Lime: bovenaan de begroeting met de blokken (bij Recent) in plaats van het kopje.
+    var limeHeader = false
 
     @Environment(AppModel.self) private var app
+    @Environment(\.appStyle) private var style
+    @Environment(\.wideScreen) private var wide
+    @Environment(\.landscapeScreen) private var landscape
+    @State private var listWidth: CGFloat = 0
+    /// Telt het verversen, zodat de kop (Lime) zijn eigen lijst ook ververst.
+    @State private var reloads = 0
     @State private var topics: [TopicSummary] = []
     @State private var subcategories: [ZeilersforumKit.Category] = []
     @State private var page = 0
@@ -75,9 +85,26 @@ struct TopicListView: View {
                     .zfRow()
                 }
             }
-            if let label = isCategory ? "Onderwerpen" : sectionTitle, !topics.isEmpty {
+            if style == .lime && limeHeader {
+                LimeHeader(topics: topics.map(withReadCount), reloads: reloads).zfLabelRow(first: true)
+            } else if let label = isCategory ? "Onderwerpen" : sectionTitle, !topics.isEmpty {
                 SectionLabel(text: label).zfLabelRow(first: subcategories.isEmpty)
             }
+            if style == .lime {
+                // Lime: tegels in rijen, even hoog per rij, van links naar rechts en dan omlaag (nieuw naar oud).
+                let rows = visibleTopics.chunked(tileColumns)
+                ForEach(rows, id: \.first!.id) { row in
+                    HStack(alignment: .top, spacing: 8) {
+                        ForEach(row) { t in tile(t) }
+                        ForEach(0..<(tileColumns - row.count), id: \.self) { _ in
+                            Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .zfCardRow()
+                    .onAppear { if isNearEnd(row.last!.id, in: visibleTopics.map(\.id), ahead: 15) { Task { await loadMore() } } }
+                }
+            } else {
             ForEach(visibleTopics) { t in
                 let shown = withReadCount(t)
                 NavButton(route: Route.topic(url: t.url, title: t.title, newCount: shown.newCount, replies: shown.replies),
@@ -90,7 +117,7 @@ struct TopicListView: View {
                         Button { hide(t) } label: {
                             Image(systemName: "eye.slash")
                                 .font(.subheadline)
-                                .foregroundStyle(Color.zfOutline)
+                                .foregroundStyle(ZfColor.zfOutline)
                                 .frame(width: 32, height: 32)
                                 .contentShape(Rectangle())
                         }
@@ -109,12 +136,14 @@ struct TopicListView: View {
                 // Zoals in de Android-app: 15 onderwerpen voor het einde al de volgende pagina laden.
                 .onAppear { if isNearEnd(t.id, in: visibleTopics.map(\.id), ahead: 15) { Task { await loadMore() } } }
             }
+            }
             if loading && !topics.isEmpty {
                 HStack { Spacer(); ProgressView(); Spacer() }.listRowBackground(Color.clear)
             }
         }
         .listStyle(.plain)
         .zfListBackground()
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { listWidth = $0 }
         .readingTextSize()
         .overlay(alignment: .bottom) {
             if let h = justHidden {
@@ -134,10 +163,10 @@ struct TopicListView: View {
                 else if page > 0 { ContentUnavailableView("Geen onderwerpen", systemImage: "tray") }
             }
         }
-        .navigationTitle(logoTitle ? "ZeilersForum.nl" : title)
+        .navigationTitle(logoTitle ? (style == .classic ? "ZeilersForum.nl" : "Zeilersforum") : title)
         .inlineTitle()
         .toolbar {
-            if logoTitle { ToolbarItem(placement: .principal) { ForumLogoTitle() } }
+            if logoTitle && style == .classic { ToolbarItem(placement: .principal) { ForumLogoTitle() } }
         }
         .refreshable { await reload() }
         .task { if page == 0 { await firstLoad() } }
@@ -154,6 +183,37 @@ struct TopicListView: View {
             ComposeView(kind: kind) { result in newTopicUrl = result }
         }
         .navigationDestination(item: $newTopicUrl) { u in TopicView(url: u, title: "") }
+    }
+
+    /// Lime: zoveel tegels naast elkaar als er van minstens 220 punten breed passen in de kolom: op de iPhone 1,
+    /// op de iPad rechtop 2 en in de breedte 3 (zoals de Android-app).
+    private var tileColumns: Int {
+        let content = wide ? min(listWidth - 32, ReadingLayout.columnWidth(landscape: landscape)) : listWidth
+        return max(1, Int((content - 2 * zfCardMargin + 8) / 228))
+    }
+
+    /// Lime: een onderwerp als tegel, met de knop "verbergen" rechtsonder.
+    private func tile(_ t: TopicSummary) -> some View {
+        let shown = withReadCount(t)
+        return NavButton(route: Route.topic(url: t.url, title: t.title, newCount: shown.newCount, replies: shown.replies),
+                         before: { prefetchTopic(shown) }, chevron: false) {
+            TopicTile(topic: shown, showCategory: !isCategory, hideSpace: hideEnabled)
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if hideEnabled {
+                Button { hide(t) } label: {
+                    Image(systemName: "eye.slash")
+                        .font(.footnote)
+                        .foregroundStyle(ZfColor.zfOutline)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Thread verbergen")
+                .padding(.bottom, 4).padding(.trailing, 4)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func hide(_ t: TopicSummary) {
@@ -220,6 +280,7 @@ struct TopicListView: View {
     }
 
     private func reload() async {
+        reloads += 1
         loading = true
         defer { loading = false }
         do {
@@ -247,8 +308,16 @@ struct TopicRow: View {
     var showCategory = true
     /// Ruimte rechtsboven vrijhouden voor de knop "verbergen" (die erover ligt).
     var hideSpace = false
+    @Environment(\.appStyle) private var style
 
     var body: some View {
+        switch style {
+        case .classic: classic
+        case .clean, .lime: CleanTopicRow(topic: topic, showCategory: showCategory, hideSpace: hideSpace)
+        }
+    }
+
+    private var classic: some View {
         HStack(alignment: .top, spacing: 6) {
             // Zoals de site het toont, ook afgekort ("10.1K"); lange getallen iets kleiner zodat ze passen.
             let replies = topic.repliesText.isEmpty ? String(topic.replies) : topic.repliesText
@@ -258,25 +327,25 @@ struct TopicRow: View {
                     .lineLimit(1).minimumScaleFactor(0.7)
                 Text(topic.replies == 1 ? "reactie" : "reacties").font(.caption2)
             }
-            .foregroundStyle(Color.zfCount)
+            .foregroundStyle(ZfColor.zfCount)
             .frame(width: 56)
             VStack(alignment: .leading, spacing: 2) {
                 // Titel met rechts "N nieuw" en de paperclip op één regel.
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(topic.title)
                         .font(.headline)
-                        .foregroundStyle(Color.zfTitle)
+                        .foregroundStyle(ZfColor.zfTitle)
                         .lineLimit(3)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if topic.newCount > 0 {
                         Text("\(topic.newCount) nieuw")
                             .font(.caption2.bold())
                             .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(Color.accentColor, in: Capsule())
-                            .foregroundStyle(Color.zfRow)
+                            .background(ZfColor.zfBlue, in: Capsule())
+                            .foregroundStyle(ZfColor.zfOnAccent)
                     }
                     if topic.hasAttachment {
-                        Image(systemName: "paperclip").font(.caption).foregroundStyle(Color.zfSecondary)
+                        Image(systemName: "paperclip").font(.caption).foregroundStyle(ZfColor.zfSecondary)
                             .accessibilityLabel("Bijlage")
                     }
                     if hideSpace { Color.clear.frame(width: 26, height: 1) }
@@ -286,11 +355,11 @@ struct TopicRow: View {
                 if (showCategory && !topic.category.isEmpty) || !views.isEmpty {
                     HStack(spacing: 8) {
                         Text(showCategory ? topic.category : "")
-                            .foregroundStyle(Color.zfSecondary)
+                            .foregroundStyle(ZfColor.zfSecondary)
                             .lineLimit(1)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         if !views.isEmpty {
-                            Text("\(views) bekeken").foregroundStyle(Color.zfOutline).lineLimit(1)
+                            Text("\(views) bekeken").foregroundStyle(ZfColor.zfOutline).lineLimit(1)
                         }
                     }
                     .font(.caption)
@@ -298,7 +367,7 @@ struct TopicRow: View {
                 Text("Laatste bericht" + (topic.lastPostBy.isEmpty ? "" : " door \(topic.lastPostBy)")
                      + " · " + (topic.lastPostAgo.isEmpty ? topic.lastPostAt : topic.lastPostAgo))
                     .font(.footnote)
-                    .foregroundStyle(Color.zfSecondary)
+                    .foregroundStyle(ZfColor.zfSecondary)
                     .lineLimit(1)
             }
         }
@@ -306,17 +375,212 @@ struct TopicRow: View {
     }
 }
 
-extension View {
-    /// Een rij in een lijst in de huisstijl: wit (of lichtgeel als vastgezet), tot de rand, met een dunne lijn.
-    func zfRow(sticky: Bool = false) -> some View {
-        listRowInsets(EdgeInsets())
-            .listRowBackground(sticky ? Color.zfSticky : Color.zfRow)
-            .listRowSeparatorTint(Color(light: 0xD9DFE5, dark: 0x2B3035))
-    }
+/// Lime: een onderwerp als tegel. Met nieuwe berichten zachtgeel met een groot "+N", anders wit met een dun randje.
+/// In een rij worden alle tegels even hoog.
+struct TopicTile: View {
+    let topic: TopicSummary
+    var showCategory = true
+    var hideSpace = false
+    @Environment(\.colorScheme) private var scheme
 
-    /// Een grijs kopje als rij in een lijst; het eerste met weinig ruimte onder de kopbalk (4 punten).
-    func zfLabelRow(first: Bool = false) -> some View {
-        listRowInsets(EdgeInsets(top: first ? 4 : 8, leading: 0, bottom: 0, trailing: 0))
+    var body: some View {
+        let fresh = topic.newCount > 0
+        let fg: AnyShapeStyle = fresh ? AnyShapeStyle(ZfPair(0x2C3410, 0xE6F7A0).color(scheme)) : AnyShapeStyle(ZfColor.zfText)
+        let sub: AnyShapeStyle = fresh ? AnyShapeStyle(ZfPair(0x2C3410, 0xE6F7A0).color(scheme).opacity(0.75)) : AnyShapeStyle(ZfColor.zfSecondary)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 4) {
+                if topic.sticky {
+                    Image(systemName: "pin.fill").font(.system(size: 10)).accessibilityLabel("Vastgezet")
+                }
+                Text(showCategory ? topic.category : "")
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(shortAgo(topic.lastPostAgo.isEmpty ? topic.lastPostAt : topic.lastPostAgo))
+                    .padding(.trailing, 6)
+            }
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(sub)
+            if fresh {
+                Text("+\(topic.newCount)")
+                    .font(.system(size: 28, weight: .medium))
+                    .tracking(-1.5)
+                    .foregroundStyle(fg)
+                    .padding(.top, 4)
+            }
+            Spacer(minLength: 0)
+            Text(topic.title)
+                .font(.system(size: 15, weight: .semibold))
+                .tracking(-0.2)
+                .foregroundStyle(fg)
+                .lineLimit(4)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 8).padding(.trailing, 6)
+            HStack(spacing: 3) {
+                Image(systemName: "bubble.left").font(.system(size: 10))
+                Text(topic.repliesText.isEmpty ? String(topic.replies) : topic.repliesText)
+                    .padding(.trailing, 7)
+                if topic.hasAttachment {
+                    Image(systemName: "paperclip").font(.system(size: 11)).accessibilityLabel("Bijlage")
+                }
+                Spacer(minLength: 0)
+            }
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(sub)
+            .frame(height: 28)
+            .padding(.top, 4)
+        }
+        .padding(.leading, 14).padding(.trailing, 8).padding(.top, 12).padding(.bottom, 8)
+        .frame(maxWidth: .infinity, minHeight: 112, maxHeight: .infinity, alignment: .topLeading)
+        .background(fresh ? AnyShapeStyle(ZfPair(0xEEF5C6, 0x262C12).color(scheme)) : AnyShapeStyle(ZfColor.zfRow),
+                    in: RoundedRectangle(cornerRadius: 22))
+        .overlay {
+            if !fresh { RoundedRectangle(cornerRadius: 22).stroke(ZfColor.zfSeparator, lineWidth: 0.5) }
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 22))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Korte tijd voor een tegel: "23 minuten geleden" → "23 min", "1 uur 29 minuten geleden" → "1 u".
+func shortAgo(_ ago: String) -> String {
+    let parts = ago.trimmingCharacters(in: .whitespaces).split(separator: " ")
+    guard parts.count >= 2, Int(parts[0]) != nil else { return ago }
+    let unit = parts[1]
+    let u: String
+    if unit.hasPrefix("minu") { u = "min" }
+    else if unit.hasPrefix("uur") || unit.hasPrefix("uren") { u = "u" }
+    else if unit.hasPrefix("dag") { u = "d" }
+    else if unit.hasPrefix("wee") { u = "w" }
+    else if unit.hasPrefix("maand") { u = "mnd" }
+    else if unit.hasPrefix("jaar") || unit.hasPrefix("jaren") { u = "j" }
+    else if unit.hasPrefix("sec") { u = "s" }
+    else { return ago }
+    return "\(parts[0]) \(u)"
+}
+
+extension Array {
+    /// In stukken van [size] (de laatste kan korter zijn).
+    func chunked(_ size: Int) -> [[Element]] {
+        stride(from: 0, to: count, by: Swift.max(1, size)).map { Array(self[$0..<Swift.min($0 + Swift.max(1, size), count)]) }
+    }
+}
+
+/// Stijl Clean (zoals de Android-app tot en met 3.0.16): bovenaan de categorie in het accent met rechts "N nieuw",
+/// paperclip en het aantal reacties; daaronder de titel, en het laatste bericht met rechts het aantal keer bekeken.
+struct CleanTopicRow: View {
+    let topic: TopicSummary
+    var showCategory = true
+    var hideSpace = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                Text(showCategory ? topic.category : "")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(ZfColor.zfBlue)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if topic.newCount > 0 {
+                    Text("\(topic.newCount) nieuw")
+                        .font(.caption2.bold())
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(ZfColor.zfBlue, in: Capsule())
+                        .foregroundStyle(ZfColor.zfOnAccent)
+                }
+                if topic.hasAttachment {
+                    Image(systemName: "paperclip").font(.caption).foregroundStyle(ZfColor.zfSecondary)
+                        .accessibilityLabel("Bijlage")
+                }
+                HStack(spacing: 3) {
+                    Image(systemName: "bubble.left").font(.system(size: 10))
+                    Text(topic.repliesText.isEmpty ? String(topic.replies) : topic.repliesText)
+                }
+                .font(.caption2.weight(.medium))
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(ZfColor.zfChip, in: Capsule())
+                .foregroundStyle(ZfColor.zfOnChip)
+                .accessibilityLabel("\(topic.replies) reacties")
+                if hideSpace { Color.clear.frame(width: 26, height: 1) }
+            }
+            Text(topic.title)
+                .font(.headline.weight(.regular))
+                .foregroundStyle(ZfColor.zfText)
+                .lineLimit(3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            let views = topic.viewsText.isEmpty ? (topic.views > 0 ? String(topic.views) : "") : topic.viewsText
+            HStack(spacing: 8) {
+                Text("Laatste bericht" + (topic.lastPostBy.isEmpty ? "" : " door \(topic.lastPostBy)")
+                     + " · " + (topic.lastPostAgo.isEmpty ? topic.lastPostAt : topic.lastPostAgo))
+                    .foregroundStyle(ZfColor.zfSecondary)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !views.isEmpty {
+                    Text("\(views) bekeken").foregroundStyle(ZfColor.zfOutline).lineLimit(1)
+                }
+            }
+            .font(.footnote)
+            .padding(.top, 2)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+    }
+}
+
+extension View {
+    /// Een rij in een lijst in de gekozen stijl. Classic: wit (of lichtgeel als vastgezet), tot de rand, met een
+    /// dunne lijn. Clean en Lime: een losse kaart.
+    func zfRow(sticky: Bool = false) -> some View { modifier(ZfRow(sticky: sticky)) }
+
+    /// Een kopje als rij in een lijst; het eerste met weinig ruimte onder de kopbalk (4 punten).
+    func zfLabelRow(first: Bool = false) -> some View { modifier(ZfLabelRow(first: first)) }
+}
+
+/// Ruimte links en rechts van losse kaarten (Clean en Lime), zoals in de Android-app.
+let zfCardMargin: CGFloat = 12
+
+private struct ZfRow: ViewModifier {
+    let sticky: Bool
+    @Environment(\.appStyle) private var style
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        switch style {
+        case .classic:
+            content
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Rectangle().fill(sticky ? ZfColor.zfSticky : ZfColor.zfRow))
+                .listRowSeparatorTint(ZfColor.color(.separator, style, scheme))
+        case .clean:
+            content
+                .background(ZfColor.zfRow, in: RoundedRectangle(cornerRadius: 12))
+                .shadow(color: .black.opacity(scheme == .dark ? 0.4 : 0.12), radius: 1.5, y: 1)
+                .zfCardRow()
+        case .lime:
+            content
+                .background(ZfColor.zfRow, in: RoundedRectangle(cornerRadius: 24))
+                .overlay(RoundedRectangle(cornerRadius: 24).stroke(ZfColor.zfSeparator, lineWidth: 0.5))
+                .zfCardRow()
+        }
+    }
+}
+
+private struct ZfLabelRow: ViewModifier {
+    let first: Bool
+    @Environment(\.appStyle) private var style
+
+    func body(content: Content) -> some View {
+        let side = style == .classic ? 0 : zfCardMargin
+        content
+            .listRowInsets(EdgeInsets(top: first ? 4 : (style == .classic ? 8 : 12), leading: side, bottom: 0, trailing: side))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+    }
+}
+
+extension View {
+    /// Een losse kaart als rij: 4 punten boven en onder (samen 8 tussen kaarten), zonder lijn of achtergrond.
+    func zfCardRow() -> some View {
+        listRowInsets(EdgeInsets(top: 4, leading: zfCardMargin, bottom: 4, trailing: zfCardMargin))
             .listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
     }
@@ -377,13 +641,13 @@ struct CategoryRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(category.name).font(.headline).foregroundStyle(Color.zfTitle)
+            Text(category.name).font(.headline).foregroundStyle(ZfColor.zfTitle)
             if !category.description.isEmpty {
-                Text(category.description).font(.subheadline).foregroundStyle(Color.zfText).lineLimit(2)
+                Text(category.description).font(.subheadline).foregroundStyle(ZfColor.zfText).lineLimit(2)
             }
             if !category.lastTopic.isEmpty {
                 Text("Laatst: \(category.lastTopic)" + (category.lastBy.isEmpty ? "" : " — \(category.lastBy)"))
-                    .font(.caption).foregroundStyle(Color.zfSecondary).lineLimit(1)
+                    .font(.caption).foregroundStyle(ZfColor.zfSecondary).lineLimit(1)
             }
         }
         .padding(.leading, 12).padding(.vertical, 10)

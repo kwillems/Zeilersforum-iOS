@@ -232,3 +232,44 @@ private struct RestoreSizeClass: ViewModifier {
         #endif
     }
 }
+
+extension View {
+    /// Klok en batterij: wit boven de blauwe kopbalk van Classic, anders passend bij licht of donker.
+    func statusBarForStyle(_ style: AppStyle) -> some View {
+        #if os(iOS)
+        onAppear { StatusBarStyle.apply(style) }
+            .onChange(of: style) { _, s in StatusBarStyle.apply(s) }
+        #else
+        self
+        #endif
+    }
+}
+
+#if os(iOS)
+/// SwiftUI laat de statusbalk de kleur van de inhoud volgen (donkere tekst bij licht), ook onder een blauwe kopbalk.
+/// Boven de kopbalk van Classic moet hij wit. Daarom krijgt de rootcontroller van het venster (de UIHostingController
+/// van SwiftUI) een eigen preferredStatusBarStyle.
+@MainActor enum StatusBarStyle {
+    nonisolated(unsafe) private static var current: UIStatusBarStyle = .default
+    private static var patched: Set<ObjectIdentifier> = []
+
+    static func apply(_ appStyle: AppStyle) {
+        current = appStyle == .classic ? .lightContent : .default
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            for window in scene.windows {
+                guard let root = window.rootViewController, let cls = object_getClass(root) else { continue }
+                if !patched.contains(ObjectIdentifier(cls)) {
+                    patched.insert(ObjectIdentifier(cls))
+                    let style: @convention(block) (AnyObject) -> Int = { _ in StatusBarStyle.current.rawValue }
+                    class_replaceMethod(cls, #selector(getter: UIViewController.preferredStatusBarStyle),
+                                        imp_implementationWithBlock(style), "q@:")
+                    let child: @convention(block) (AnyObject) -> UIViewController? = { _ in nil }
+                    class_replaceMethod(cls, #selector(getter: UIViewController.childForStatusBarStyle),
+                                        imp_implementationWithBlock(child), "@@:")
+                }
+                root.setNeedsStatusBarAppearanceUpdate()
+            }
+        }
+    }
+}
+#endif
