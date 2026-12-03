@@ -627,7 +627,7 @@ public actor ForumClient {
     public func pmSend(_ form: PostForm, text: String, toName: String?, copyToMe: Bool) async throws {
         var fields = form.fields.filter { $0.0 != "to_name" || toName == nil }
         if let toName { fields.append(("to_name", toName.trimmed)) }
-        fields.append(("pmessage", text))
+        fields.append(("pmessage", ForumText.forForum(text).text))
         if copyToMe { fields.append(("copytome", "1")) }
         fields += [("addccinfo", "1"), ("reply", "Verstuur")]
         let (body, type) = Self.multipart(fields, files: [])
@@ -723,7 +723,9 @@ public actor ForumClient {
                         succeeded: (String) -> Bool = ForumParser.replySucceeded, focusPost: String? = nil) async throws -> String {
         let text = Self.withAttachmentNumbers(message.replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression), uploads)
         var fields = form.fields.filter { $0.0 != "subject" && $0.0 != "message" }
-        fields += [("subject", subject), ("message", text)]
+        // Emoji die het forum niet kan opslaan: smiley of weglaten (zie ForumText).
+        fields += [("subject", ForumText.forForum(subject, smileys: false).text.trimmed),
+                   ("message", ForumText.forForum(text).text)]
         let files = uploads.enumerated().map { (name: "kattachment\($0.offset + 1)", upload: $0.element) }
         let (body, type) = Self.multipart(fields, files: files)
         let (result, finalUrl) = try await post(form.postUrl, body: body, contentType: type)

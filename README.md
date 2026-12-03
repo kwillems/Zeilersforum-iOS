@@ -16,6 +16,7 @@ App voor [zeilersforum.nl](https://zeilersforum.nl) op iPhone en iPad. De Androi
 - Fotoviewer met vegen en zoomen
 - Inloggen (wachtwoord in de sleutelhanger), automatisch opnieuw inloggen als de sessie verlopen is: het forum stuurt je na het inloggen meteen door naar de pagina die je wilde zien, en na een kwartier stilte gaat het eerste verzoek alleen, zodat het forum de onthoud-mij-cookie niet als gestolen ziet
 - Reageren, citeren, nieuw onderwerp, eigen berichten bewerken en verwijderen
+- Emoji: het forum kan de meeste emoji niet opslaan. Emoji waar het forum een smiley voor heeft (🙂 😉 😀 …) worden bij versturen die smiley, de rest wordt weggelaten, met vooraf een venster "Versturen zonder" of "Aanpassen". In een titel worden alle emoji weggelaten
 - Opmaakbalk (vet, cursief, onderstrepen, doorhalen, citaat, link, lijsten, kleur, grootte, afbeelding, video, code, spoiler, centreren), de smileys van het forum, en een Voorbeeld dat het forum zelf opmaakt. De opmaakbalk staat onderaan (boven het toetsenbord) of bovenaan: Instellingen → Berichtveld
 - Bijlagen: foto's (verkleind tot max. 1024 px), met "Invoegen" op de plek van de cursor, en bestanden van de typen die het forum toestaat (max. 6 per bericht)
 - Privéberichten: postvak in, verzonden, lezen, beantwoorden, nieuw bericht en verwijderen, met teller voor ongelezen berichten

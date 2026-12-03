@@ -56,6 +56,8 @@ struct ComposeView: View {
     @State private var form: PostForm?
     @State private var loadError: String?
     @State private var subject = ""
+    /// Emoji die het forum niet kan opslaan (zie ForumText): eerst vragen of het zonder mag.
+    @State private var droppedEmoji: [String] = []
     @State private var value = EditorText("")
     @State private var original = ""
     @State private var toName = ""
@@ -108,12 +110,18 @@ struct ComposeView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if sending { ProgressView() } else {
-                        Button("Verstuur") { Task { await send() } }.disabled(!canSend)
+                        Button("Verstuur") { sendChecked() }.disabled(!canSend)
                     }
                 }
             }
             .confirmationDialog("Weggooien wat je hebt geschreven?", isPresented: $confirmDiscard, titleVisibility: .visible) {
                 Button("Weggooien", role: .destructive) { dismiss() }
+            }
+            .alert("Emoji worden weggelaten", isPresented: Binding(get: { !droppedEmoji.isEmpty }, set: { if !$0 { droppedEmoji = [] } })) {
+                Button("Aanpassen", role: .cancel) {}
+                Button("Versturen zonder") { Task { await send() } }
+            } message: {
+                Text("Het forum kan deze emoji niet opslaan: \(droppedEmoji.joined(separator: " "))\n\nZe worden weggelaten. Emoji waar het forum een smiley voor heeft (zoals 🙂 en 😉) blijven als smiley staan.")
             }
             .alert("Niet verstuurd", isPresented: Binding(get: { sendError != nil }, set: { if !$0 { sendError = nil } })) {
                 Button("OK") {}
@@ -268,6 +276,15 @@ struct ComposeView: View {
 
     private var uploads: [Upload] {
         files.map { Upload(fileName: $0.fileName, data: $0.data, mimeType: $0.mimeType, key: $0.key) }
+    }
+
+    /// Versturen, met eerst een waarschuwing als er emoji in staan die het forum niet kan opslaan.
+    /// De titel telt alleen mee waar die wordt meegestuurd, en daar mogen geen smileys in.
+    private func sendChecked() {
+        var texts: [(String, Bool)] = [(value.text, true)]
+        if showsSubject { texts.append((subject, false)) }
+        let dropped = ForumText.unsupported(texts)
+        if dropped.isEmpty { Task { await send() } } else { droppedEmoji = dropped }
     }
 
     private func send() async {

@@ -233,6 +233,23 @@ section("Melden en citaatkop") { _ in
     if d.count == 1, case .text(let h) = d[0] { check(h.contains("schreef"), "vet blijft tekst") } else { check(false, "vet zonder citaat: \(d)") }
 }
 
+section("Emoji voor het forum") { _ in
+    func f(_ s: String, _ smileys: Bool = true) -> ForumText.Result { ForumText.forForum(s, smileys: smileys) }
+    check(f("Gewoon ☺ ❤ ⛵ ✔ tekst") == ForumText.Result(text: "Gewoon ☺ ❤ ⛵ ✔ tekst", dropped: []), "gewone tekst blijft")
+    check(f("Mooi 🙂 zo").text == "Mooi :) zo", "smiley: \(f("Mooi 🙂 zo").text)")
+    check(f("Mooi🙂zo").text == "Mooi :) zo", "smiley tussen woorden: \(f("Mooi🙂zo").text)")
+    check(f("Ha 😉 ").text == "Ha ;) ", "knipoog: \(f("Ha 😉 ").text)")
+    check(f("😎").text == "B)", "zonnebril")
+    let r = f("👍+1")
+    check(r.text == "+1" && r.dropped == ["👍"], "duim weg: \(r)")
+    check(f("Goed 👍 idee").text == "Goed idee", "geen dubbele spatie: \(f("Goed 👍 idee").text)")
+    let seq = f("a 👍🏽 b 👨‍👩‍👧 c 🇳🇱 d")
+    check(seq.text == "a b c d" && seq.dropped == ["👍🏽", "👨‍👩‍👧", "🇳🇱"], "hele reeksen weg: \(seq)")
+    let title = f("Leuk 🙂", false)
+    check(title.text == "Leuk " && title.dropped == ["🙂"], "titel zonder smileys: \(title)")
+    check(ForumText.unsupported([("👍 🙂", true), ("🌊", false)]) == ["👍", "🌊"], "lijst voor de waarschuwing")
+}
+
 section("Opgemaakte tekst") { _ in
     let a = RichText.attributed(#"<br>Hallo <b>vet</b> en <a href="/index.php/x">link</a><br><br><br><br><ul><li>een</li><li>twee</li></ul><span style="color: #ff0000">rood</span>"#)
     let s = String(a.characters)
