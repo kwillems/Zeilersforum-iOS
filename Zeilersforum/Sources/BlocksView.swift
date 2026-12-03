@@ -18,6 +18,8 @@ struct BlocksView: View {
                     PostImage(src: src) { onImage(bigImage(src: src, link: link)) }
                 case .quote(let inner, let author):
                     QuoteBox(blocks: inner, author: author, onImage: onImage, depth: depth)
+                case .spoiler(let title, let inner):
+                    SpoilerBox(title: title, blocks: inner, onImage: onImage, depth: depth)
                 case .video(let url):
                     if let u = URL(string: url) {
                         Link(destination: u) {
@@ -76,6 +78,40 @@ private struct QuoteBox: View {
             Rectangle().fill(ZfColor.zfBlue.opacity(0.6)).frame(width: 3)
                 .clipShape(RoundedRectangle(cornerRadius: 1.5))
         }
+    }
+}
+
+/// Een spoiler: een balk met de titel; de inhoud pas na een tik, net als op de site.
+private struct SpoilerBox: View {
+    let title: String?
+    let blocks: [Block]
+    let onImage: (String) -> Void
+    let depth: Int
+
+    @State private var open = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button { withAnimation(.easeOut(duration: 0.2)) { open.toggle() } } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: open ? "eye" : "eye.slash").foregroundStyle(.secondary)
+                    Text(title ?? "Spoiler").fontWeight(.semibold).foregroundStyle(ZfColor.zfText)
+                        .multilineTextAlignment(.leading)
+                    Spacer(minLength: 8)
+                    Text(open ? "Verbergen" : "Tonen").foregroundStyle(ZfColor.zfBlue)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 10)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(open ? "Verbergt de inhoud" : "Toont de inhoud")
+            if open {
+                BlocksView(blocks: blocks, onImage: onImage, depth: depth + 1)
+                    .padding(.horizontal, 12).padding(.bottom, 12)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.secondary.opacity(0.35), lineWidth: 1))
     }
 }
 

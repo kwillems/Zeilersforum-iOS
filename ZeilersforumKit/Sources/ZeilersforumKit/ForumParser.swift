@@ -126,6 +126,7 @@ public enum ForumParser {
                     if isSmiley(img) { try? img.replaceWith(TextNode(smileyText(img), nil)) } else { try? img.remove() }
                 }
                 el.all("div.kmsgtext-quote").forEach { try? $0.remove() }
+                el.all("div.kspoiler").forEach { try? $0.replaceWith(TextNode("[spoiler]", nil)) }
                 snippet = el.innerHtml
             }
             return SearchResult(
@@ -366,6 +367,13 @@ public enum ForumParser {
         "pre", "blockquote", "hr", "center", "dl", "dt", "dd",
     ]
 
+    /// Eigen titel van een spoiler, of nil bij de standaardtitel van de site ("Waarschuwing: Spoiler!").
+    static func spoilerTitle(_ sp: Element) -> String? {
+        guard let t = sp.one("span.kspoiler-title")?.txt.trimmed, !t.isEmpty,
+              t.range(of: "Spoiler!", options: .caseInsensitive) == nil else { return nil }
+        return t
+    }
+
     private static let quoteAuthorRe = regex(#"^(.+?)\s+(schreef|wrote)\s*:?\s*$"#)
 
     /// Naam uit "brambo schreef :" (de kop die Kunena boven een citaat zet), of nil.
@@ -386,7 +394,7 @@ public enum ForumParser {
 
         func containsBlock(_ el: Element) -> Bool {
             el.all("img").contains { !isSmiley($0) } ||
-                el.one("iframe, div.kmsgtext-quote, div.uddeim-replyquote, blockquote") != nil
+                el.one("iframe, div.kmsgtext-quote, div.uddeim-replyquote, blockquote, div.kspoiler") != nil
         }
 
         func walk(_ node: Node, _ link: String?) {
@@ -406,6 +414,9 @@ public enum ForumParser {
             } else if tag == "iframe" {
                 flush()
                 out.append(.video(videoUrl(el.abs("src"))))
+            } else if el.hasClass("kspoiler") {
+                flush()
+                out.append(.spoiler(title: spoilerTitle(el), blocks: contentBlocks(el.one("div.kspoiler-content") ?? el)))
             } else if tag == "b" && quoteAuthor(el) != nil && el.nextSibling?.hasClass("kmsgtext-quote") == true {
                 // "X schreef :" vlak boven een citaat: wordt de kop van dat citaat (zie hieronder).
                 return
@@ -449,6 +460,12 @@ public enum ForumParser {
     public static func plainText(_ root: Element) -> String {
         let copy = root.clone
         copy.all("div.kmsgtext-quote, blockquote").forEach { try? $0.remove() }
+        // Spoiler weer als BBCode, zodat hij in een citaat een spoiler blijft.
+        for sp in copy.all("div.kspoiler") {
+            let t = spoilerTitle(sp)
+            let content = sp.one("div.kspoiler-content")?.txt ?? ""
+            try? sp.replaceWith(TextNode("[spoiler" + (t.map { "=\($0)" } ?? "") + "]" + content + "[/spoiler]", nil))
+        }
         for img in copy.all("img") {
             if isSmiley(img) { try? img.replaceWith(TextNode(smileyText(img), nil)) } else { try? img.remove() }
         }

@@ -141,6 +141,8 @@ public indirect enum Block: Hashable, Sendable {
     case image(src: String, link: String?)
     /// Citaat; [author] uit de regel "X schreef :" erboven (nil als die er niet staat).
     case quote([Block], author: String? = nil)
+    /// Spoiler ([spoiler=titel]…[/spoiler]): ingeklapt tot je hem opent. [title] nil = zonder eigen titel.
+    case spoiler(title: String?, blocks: [Block])
     case video(String)
 }
 

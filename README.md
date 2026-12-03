@@ -3,33 +3,41 @@
 App voor [zeilersforum.nl](https://zeilersforum.nl) op iPhone en iPad. De Android-versie staat in een eigen repo, [Zeilersforum](https://github.com/kwillems/Zeilersforum). Daar is uitgezocht hoe het forum werkt. Deze app gebruikt dezelfde aanpak, vertaald naar Swift.
 
 ## Functies
+
+### Lezen
+- Tabbladen **Recent** (Recente discussies, periode instelbaar), **Forum** (categorieën en subcategorieën), **Zoeken** (hele bericht of alleen titels; afgelopen jaar of alles) en **Mijn** (meegedaan, zelf gestart, privéberichten, instellingen)
+- Onderwerpen lezen met foto's, citaten, spoilers, tabellen, smileys (als emoji), video-links en bijlagen; pagina's laden vanzelf bij tijdens het scrollen, omlaag én omhoog
+- Citaten krijgen de kop "X schreef:"
+- Spoilers zijn ingeklapt, met de titel (of "Spoiler") en Tonen/Verbergen. Bij citeren blijft het `[spoiler]…[/spoiler]`; in zoekresultaten staat alleen `[spoiler]`
+- Volgorde **oud → nieuw** of **nieuw → oud**, "verder waar je was gebleven", naar een bepaalde pagina, of met de pijlen linksonder in één keer naar het begin of het einde (ook bij heel lange onderwerpen). Zijn er nieuwe berichten, dan opent een onderwerp (bij oud → nieuw, met "verder waar je was" aan) bij wat het eerst komt: waar je was gebleven of het eerste nieuwe bericht
+- Nieuwe berichten krijgen het label "Nieuw". Na het lezen verdwijnt "N nieuw" meteen uit de lijst
+- Na een sprong licht de kop van het bericht even op, met een labeltje dat zegt waarom: "Hier was je", "Eerste nieuwe", "Jouw bericht" of "Gelinkt bericht"
+- "Wie leest er mee?" bovenaan een onderwerp (als je bent ingelogd)
+- Fotoviewer met vegen en zoomen; foto's in berichten altijd laden, alleen via wifi, of pas na een tik
+- Forumlinks in berichten openen in de app
+- Een categorie wordt al opgehaald zodra je hem aanraakt, niet pas bij loslaten
+- Threads verbergen (aan te zetten onder Instellingen → Lezen): bij elke thread in Recent, de categorieën en Mijn een knop (doorgestreept oog, of naar links vegen) om die weg te halen, met "Ongedaan maken". Onder Instellingen zie je welke threads verborgen zijn en kun je ze weer tonen
+- Leden negeren via ⋯ bij een bericht: hun berichten en citaten worden ingeklapt met "Tonen", hun onderwerpen en privéberichten weggelaten. De lijst staat alleen op het toestel: Instellingen → Lezen → Genegeerde leden
+- Berichten melden aan de moderators via ⋯ bij een bericht, met een reden en eventueel een toelichting, via het meldformulier van het forum (alleen als je bent ingelogd)
+
+### Schrijven
+- Reageren, citeren, nieuw onderwerp, eigen berichten bewerken en verwijderen
+- Opmaakbalk (vet, cursief, onderstrepen, doorhalen, citaat, link, lijsten, kleur, grootte, afbeelding, video, code, spoiler, centreren), de smileys van het forum, en een Voorbeeld dat het forum zelf opmaakt. De opmaakbalk staat onderaan (boven het toetsenbord) of bovenaan: Instellingen → Schrijven
+- Bijlagen: foto's (verkleind tot max. 1024 px), met "Invoegen" op de plek van de cursor, en bestanden van de typen die het forum toestaat (max. 6 per bericht)
+- Emoji: het forum kan de meeste emoji niet opslaan. Emoji waar het forum een smiley voor heeft (🙂 😉 😀 …) worden bij versturen die smiley, de rest wordt weggelaten, met vooraf een venster "Versturen zonder" of "Aanpassen". In een titel worden alle emoji weggelaten. Geldt ook voor privéberichten
+- Privéberichten: postvak in, verzonden, lezen, beantwoorden, nieuw bericht en verwijderen, met teller voor ongelezen berichten
+
+### Account
+- Inloggen (wachtwoord in de sleutelhanger), automatisch opnieuw inloggen als de sessie verlopen is: het forum stuurt je na het inloggen meteen door naar de pagina die je wilde zien, en na een kwartier stilte gaat het eerste verzoek alleen, zodat het forum de onthoud-mij-cookie niet als gestolen ziet
+
+### Uiterlijk en instellingen
 - Drie stijlen, zoals de Android-app (Instellingen → Uiterlijk), elk licht, donker of volgens het systeem:
   - **Classic** (standaard): de huisstijl van de site, met blauwe kopbalk en zeillogo, grijze kopjes, titels in het forumblauw op witte rijen en vastgezette onderwerpen lichtgeel. Links in elke rij staat het aantal reacties zoals de site het toont (bijv. "10.1K"), rechts het aantal keer bekeken
   - **Clean**: rustig, met losse kaarten en een zacht blauwpaars accent
   - **Lime**: tegels op gebroken wit of diep zwart (op de iPad rechtop 2 naast elkaar, liggend 3), een tegel met nieuwe berichten zachtgeel met groot "+N", limoengeel accent, een zwevende menubalk, en bovenaan Recent een begroeting met "Nieuw in jouw onderwerpen", privéberichten en Mijn onderwerpen
-- Tabbladen **Recent** (Recente discussies, periode instelbaar), **Forum** (categorieën en subcategorieën), **Zoeken** (hele bericht of alleen titels; afgelopen jaar of alles) en **Mijn** (meegedaan, zelf gestart, privéberichten, instellingen)
-- Onderwerpen lezen met foto's, citaten, tabellen, smileys (als emoji), video-links en bijlagen; pagina's laden vanzelf bij tijdens het scrollen, omlaag én omhoog
-- Volgorde **oud → nieuw** of **nieuw → oud**, "verder waar je was gebleven", naar een bepaalde pagina, of met de pijlen linksonder in één keer naar het begin of het einde (ook bij heel lange onderwerpen). Zijn er nieuwe berichten, dan opent een onderwerp (bij oud → nieuw, met "verder waar je was" aan) bij wat het eerst komt: waar je was gebleven of het eerste nieuwe bericht
-- Nieuwe berichten: heeft een onderwerp nieuwe berichten, dan opent het (bij oud → nieuw) bij het eerste nieuwe bericht, en krijgen alle nieuwe berichten het label "Nieuw". Na het lezen verdwijnt "N nieuw" meteen uit de lijst
-- Na een sprong licht de kop van het bericht even op, met een labeltje dat zegt waarom: "Hier was je", "Eerste nieuwe", "Jouw bericht" of "Gelinkt bericht"
-- "Wie leest er mee?" bovenaan een onderwerp (als je bent ingelogd)
-- Fotoviewer met vegen en zoomen
-- Inloggen (wachtwoord in de sleutelhanger), automatisch opnieuw inloggen als de sessie verlopen is: het forum stuurt je na het inloggen meteen door naar de pagina die je wilde zien, en na een kwartier stilte gaat het eerste verzoek alleen, zodat het forum de onthoud-mij-cookie niet als gestolen ziet
-- Reageren, citeren, nieuw onderwerp, eigen berichten bewerken en verwijderen
-- Emoji: het forum kan de meeste emoji niet opslaan. Emoji waar het forum een smiley voor heeft (🙂 😉 😀 …) worden bij versturen die smiley, de rest wordt weggelaten, met vooraf een venster "Versturen zonder" of "Aanpassen". In een titel worden alle emoji weggelaten
-- Opmaakbalk (vet, cursief, onderstrepen, doorhalen, citaat, link, lijsten, kleur, grootte, afbeelding, video, code, spoiler, centreren), de smileys van het forum, en een Voorbeeld dat het forum zelf opmaakt. De opmaakbalk staat onderaan (boven het toetsenbord) of bovenaan: Instellingen → Berichtveld
-- Bijlagen: foto's (verkleind tot max. 1024 px), met "Invoegen" op de plek van de cursor, en bestanden van de typen die het forum toestaat (max. 6 per bericht)
-- Privéberichten: postvak in, verzonden, lezen, beantwoorden, nieuw bericht en verwijderen, met teller voor ongelezen berichten
-- Foto's in berichten: altijd laden, alleen via wifi, of pas na een tik
-- Threads verbergen: zet het aan onder Instellingen → Threads verbergen; dan staat er bij elke thread in Recent, de categorieën en Mijn een knop (doorgestreept oog, of naar links vegen) om die weg te halen, met "Ongedaan maken". Onder Instellingen zie je welke threads verborgen zijn en kun je ze weer tonen
-- Leden negeren en berichten melden, via ⋯ bij een bericht. Melden gaat met een reden en eventueel een toelichting naar de moderators, via het meldformulier van het forum (alleen als je bent ingelogd). Berichten en citaten van leden die je negeert worden ingeklapt met "Tonen"; hun onderwerpen en privéberichten worden weggelaten. De lijst staat alleen op het toestel: Instellingen → Lezen → Genegeerde leden
-- Citaten krijgen de kop "X schreef:"
-- Een categorie wordt al opgehaald zodra je hem aanraakt, niet pas bij loslaten
-- Forumlinks in berichten openen in de app
-- Instelbaar app-icoon (twaalf varianten met de twee zeilen, dezelfde als op Android) via Instellingen → App-icoon
+- Instelbaar app-icoon (twaalf varianten met de twee zeilen, dezelfde als op Android): Instellingen → Uiterlijk → App-icoon
 - Instellingen in vier groepen: Uiterlijk, Lezen, Schrijven, en Account en app
-- iPad: de berichten blijven op een leesbare breedte
-
+- iPad: een leeskolom van ongeveer 66 tekens per regel met een grotere letter; liggend een bredere kolom en een nog iets grotere letter
 
 ## Bouwen
 Nodig: een Mac met **Xcode** (16 of nieuwer) en [XcodeGen](https://github.com/yonaskolb/XcodeGen).
@@ -73,6 +81,8 @@ De opgeslagen pagina's staan niet in git, omdat het inhoud van het forum is.
 |---|---|
 | `ZeilersforumKit/Sources/ZeilersforumKit/ForumParser.swift` | Alles wat afhangt van de HTML-opbouw van de site (Joomla + Kunena, template blue_eagle). Overgenomen van `ForumParser.kt`; houd ze gelijk |
 | `ZeilersforumKit/Sources/ZeilersforumKit/ForumClient.swift` | Pagina's ophalen (alleen het forumgedeelte, `tmpl=component`), inloggen (Community Builder), reageren, bijlagen, voorbeeld, privéberichten. Overgenomen van `ForumRepository.kt` |
+| `ZeilersforumKit/Sources/ZeilersforumKit/Models.swift` | Onderwerpen, berichten en de blokken van een bericht (tekst, foto, citaat, spoiler, video) |
+| `ZeilersforumKit/Sources/ZeilersforumKit/ForumText.swift` | Tekst klaarmaken voor het forum: emoji naar smileys of weglaten (gelijk aan `ForumText.kt`) |
 | `ZeilersforumKit/Sources/ZeilersforumKit/Storage.swift` | Sleutelhanger, cookies bewaren, bewaarde pagina's |
 | `ZeilersforumKit/Sources/ZeilersforumKit/BBCode.swift` | De opmaakknoppen (gelijk aan `BbEditor.kt`) |
 | `ZeilersforumKit/Sources/ZeilersforumKit/RichText.swift` | HTML van een bericht naar opgemaakte tekst |

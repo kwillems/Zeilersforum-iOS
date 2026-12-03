@@ -745,7 +745,7 @@ struct TopicView: View {
             for b in blocks {
                 switch b {
                 case .image(let src, _): out.append((src, PostImage.maxPoints(forHeight: 420)))
-                case .quote(let q, _): collect(q)
+                case .quote(let q, _), .spoiler(_, let q): collect(q)
                 default: break
                 }
             }
@@ -825,7 +825,7 @@ struct TopicView: View {
                 case .image(let src, let link):
                     let ext = ((link ?? "").before("?") as NSString).pathExtension.lowercased()
                     urls.append(link.flatMap { ["jpg", "jpeg", "png", "gif", "webp"].contains(ext) || $0.contains("/attachments/") ? $0 : nil } ?? src)
-                case .quote(let q, _): collect(q)
+                case .quote(let q, _), .spoiler(_, let q): collect(q)
                 default: break
                 }
             }

@@ -233,6 +233,22 @@ section("Melden en citaatkop") { _ in
     if d.count == 1, case .text(let h) = d[0] { check(h.contains("schreef"), "vet blijft tekst") } else { check(false, "vet zonder citaat: \(d)") }
 }
 
+section("Spoilers") { _ in
+    // Zoals de site een spoiler opbouwt (voorbeeld van zeilersforum.nl, december 2026).
+    func spoiler(_ title: String, _ content: String) -> String {
+        #"<div class="kspoiler"><div class="kspoiler-header"><span class="kspoiler-title">\#(title)</span> "# +
+            #"<span class="kspoiler-hide">[ Click to hide ]</span></div><div class="kspoiler-wrapper">"# +
+            #"<div class="kspoiler-content">\#(content)</div></div></div>"#
+    }
+    let b = ForumParser.previewBlocks("Voor " + spoiler("Waarschuwing: Spoiler!", "Geheime tekst") + " na")
+    check(b == [.text("Voor"), .spoiler(title: nil, blocks: [.text("Geheime tekst")]), .text("na")], "standaardtitel: \(b)")
+    let own = ForumParser.previewBlocks(spoiler("Oplossing", "Geheim met <b>vet</b>"))
+    check(own == [.spoiler(title: "Oplossing", blocks: [.text("Geheim met <b>vet</b>")])], "eigen titel: \(own)")
+    let root = parseDoc("Kijk " + spoiler("Oplossing", "het antwoord")).body()!
+    let plain = ForumParser.plainText(root)
+    check(plain == "Kijk [spoiler=Oplossing]het antwoord[/spoiler]", "platte tekst: \(plain)")
+}
+
 section("Emoji voor het forum") { _ in
     func f(_ s: String, _ smileys: Bool = true) -> ForumText.Result { ForumText.forForum(s, smileys: smileys) }
     check(f("Gewoon ☺ ❤ ⛵ ✔ tekst") == ForumText.Result(text: "Gewoon ☺ ❤ ⛵ ✔ tekst", dropped: []), "gewone tekst blijft")
@@ -307,7 +323,7 @@ section("Opgemaakte tekst in echt onderwerp", "topic.html") { html in
         for b in blocks {
             switch b {
             case .text(let h): if !RichText.plain(h).isEmpty { n += 1 }
-            case .quote(let q, _): count(q)
+            case .quote(let q, _), .spoiler(_, let q): count(q)
             default: break
             }
         }
