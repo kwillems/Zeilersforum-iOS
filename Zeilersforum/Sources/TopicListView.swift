@@ -10,7 +10,9 @@ struct RecentView: View {
     var body: some View {
         TopicListView(url: ForumClient.recentUrl(sel: period.rawValue),
                       title: "Recent",
-                      subtitle: period == .sinceLastVisit ? nil : period.label)
+                      sectionTitle: period == .sinceLastVisit ? "Recente discussies"
+                                                              : "Recente discussies · \(period.label.lowercased())",
+                      logoTitle: true)
             .id(period)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
@@ -31,7 +33,10 @@ struct RecentView: View {
 struct TopicListView: View {
     let url: String
     let title: String
-    var subtitle: String? = nil
+    /// Grijs kopje boven de onderwerpen, zoals de tabbladen van de site ("Recente discussies").
+    var sectionTitle: String? = nil
+    /// Het zeillogo met "ZeilersForum.nl" in de kopbalk (bij Recent, zoals de kop van de site).
+    var logoTitle = false
     var isCategory = false
     var needsLogin = false
 
@@ -62,50 +67,54 @@ struct TopicListView: View {
     var body: some View {
         List {
             if !subcategories.isEmpty {
-                Section("Subcategorieën") {
-                    ForEach(subcategories) { c in
-                        NavButton(route: Route.category(url: c.url, name: c.name), before: { prefetchList(c.url) }) {
-                            CategoryRow(category: c)
-                        }
+                SectionLabel(text: "Subcategorieën").zfLabelRow()
+                ForEach(subcategories) { c in
+                    NavButton(route: Route.category(url: c.url, name: c.name), onPress: { prefetchList(c.url) }, chevronPadding: 12) {
+                        CategoryRow(category: c)
                     }
+                    .zfRow()
                 }
             }
-            Section {
-                ForEach(visibleTopics) { t in
-                    let shown = withReadCount(t)
-                    HStack(alignment: .center, spacing: 4) {
-                        NavButton(route: Route.topic(url: t.url, title: t.title, newCount: shown.newCount, replies: shown.replies),
-                                  before: { prefetchTopic(shown) }, chevron: !hideEnabled) {
-                            TopicRow(topic: shown, showCategory: !isCategory)
-                        }
-                        if hideEnabled {
-                            // Klein houden: de rij zelf blijft het tikdoel om het onderwerp te openen.
-                            Button { hide(t) } label: {
-                                Image(systemName: "eye.slash")
-                                    .font(.subheadline)
-                                    .foregroundStyle(.tertiary)
-                                    .frame(width: 32, height: 44)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Thread verbergen")
-                        }
-                    }
-                    .swipeActions(edge: .trailing) {
-                        if hideEnabled {
-                            Button { hide(t) } label: { Label("Verberg", systemImage: "eye.slash") }
-                                .tint(.gray)
-                        }
-                    }
-                    // Zoals in de Android-app: 15 onderwerpen voor het einde al de volgende pagina laden.
-                    .onAppear { if isNearEnd(t.id, in: visibleTopics.map(\.id), ahead: 15) { Task { await loadMore() } } }
+            if let label = isCategory ? "Onderwerpen" : sectionTitle, !topics.isEmpty {
+                SectionLabel(text: label).zfLabelRow(first: subcategories.isEmpty)
+            }
+            ForEach(visibleTopics) { t in
+                let shown = withReadCount(t)
+                NavButton(route: Route.topic(url: t.url, title: t.title, newCount: shown.newCount, replies: shown.replies),
+                          before: { prefetchTopic(shown) }, chevron: false) {
+                    TopicRow(topic: shown, showCategory: !isCategory, hideSpace: hideEnabled)
                 }
-                if loading && !topics.isEmpty {
-                    HStack { Spacer(); ProgressView(); Spacer() }
+                .overlay(alignment: .topTrailing) {
+                    if hideEnabled {
+                        // Klein houden: de rij zelf blijft het tikdoel om het onderwerp te openen.
+                        Button { hide(t) } label: {
+                            Image(systemName: "eye.slash")
+                                .font(.subheadline)
+                                .foregroundStyle(Color.zfOutline)
+                                .frame(width: 32, height: 32)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Thread verbergen")
+                        .padding(.top, 4).padding(.trailing, 2)
+                    }
                 }
+                .zfRow(sticky: shown.sticky)
+                .swipeActions(edge: .trailing) {
+                    if hideEnabled {
+                        Button { hide(t) } label: { Label("Verberg", systemImage: "eye.slash") }
+                            .tint(.gray)
+                    }
+                }
+                // Zoals in de Android-app: 15 onderwerpen voor het einde al de volgende pagina laden.
+                .onAppear { if isNearEnd(t.id, in: visibleTopics.map(\.id), ahead: 15) { Task { await loadMore() } } }
+            }
+            if loading && !topics.isEmpty {
+                HStack { Spacer(); ProgressView(); Spacer() }.listRowBackground(Color.clear)
             }
         }
         .listStyle(.plain)
+        .zfListBackground()
         .readingTextSize()
         .overlay(alignment: .bottom) {
             if let h = justHidden {
@@ -125,7 +134,11 @@ struct TopicListView: View {
                 else if page > 0 { ContentUnavailableView("Geen onderwerpen", systemImage: "tray") }
             }
         }
-        .navigationTitle(subtitle.map { "\(title) · \($0.lowercased())" } ?? title)
+        .navigationTitle(logoTitle ? "ZeilersForum.nl" : title)
+        .inlineTitle()
+        .toolbar {
+            if logoTitle { ToolbarItem(placement: .principal) { ForumLogoTitle() } }
+        }
         .refreshable { await reload() }
         .task { if page == 0 { await firstLoad() } }
         .toolbar {
@@ -227,45 +240,85 @@ struct TopicListView: View {
     }
 }
 
+/// Een onderwerp als regel in de lijst, zoals op de site en in de Android-app: links groot het aantal reacties,
+/// rechts de titel in forumblauw met categorie, aantal keer bekeken en het laatste bericht.
 struct TopicRow: View {
     let topic: TopicSummary
     var showCategory = true
+    /// Ruimte rechtsboven vrijhouden voor de knop "verbergen" (die erover ligt).
+    var hideSpace = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(topic.title)
-                    .font(.headline)
-                    .foregroundStyle(.primary)
-                    .lineLimit(3)
-                if topic.hasAttachment {
-                    Image(systemName: "paperclip").font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-                if topic.newCount > 0 {
-                    Text("\(topic.newCount) nieuw")
-                        .font(.caption.bold())
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Color.zfBlue, in: Capsule())
-                        .foregroundStyle(.white)
-                }
+        HStack(alignment: .top, spacing: 6) {
+            // Zoals de site het toont, ook afgekort ("10.1K"); lange getallen iets kleiner zodat ze passen.
+            let replies = topic.repliesText.isEmpty ? String(topic.replies) : topic.repliesText
+            VStack(spacing: 0) {
+                Text(replies)
+                    .font(replies.count > 3 ? .headline : .title2)
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                Text(topic.replies == 1 ? "reactie" : "reacties").font(.caption2)
             }
-            HStack(spacing: 4) {
-                if !topic.lastPostBy.isEmpty {
-                    Text(topic.lastPostBy).fontWeight(.medium)
-                    Text("·")
+            .foregroundStyle(Color.zfCount)
+            .frame(width: 56)
+            VStack(alignment: .leading, spacing: 2) {
+                // Titel met rechts "N nieuw" en de paperclip op één regel.
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(topic.title)
+                        .font(.headline)
+                        .foregroundStyle(Color.zfTitle)
+                        .lineLimit(3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if topic.newCount > 0 {
+                        Text("\(topic.newCount) nieuw")
+                            .font(.caption2.bold())
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Color.accentColor, in: Capsule())
+                            .foregroundStyle(Color.zfRow)
+                    }
+                    if topic.hasAttachment {
+                        Image(systemName: "paperclip").font(.caption).foregroundStyle(Color.zfSecondary)
+                            .accessibilityLabel("Bijlage")
+                    }
+                    if hideSpace { Color.clear.frame(width: 26, height: 1) }
                 }
-                Text(topic.lastPostAgo.isEmpty ? topic.lastPostAt : topic.lastPostAgo)
-                Spacer(minLength: 8)
-                Label("\(topic.replies)", systemImage: "bubble.left").labelStyle(.titleAndIcon)
-            }
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
-            if showCategory && !topic.category.isEmpty {
-                Text(topic.category).font(.caption).foregroundStyle(Color.zfBlue)
+                // Categorie, met rechts klein het aantal keer bekeken.
+                let views = topic.viewsText.isEmpty ? (topic.views > 0 ? String(topic.views) : "") : topic.viewsText
+                if (showCategory && !topic.category.isEmpty) || !views.isEmpty {
+                    HStack(spacing: 8) {
+                        Text(showCategory ? topic.category : "")
+                            .foregroundStyle(Color.zfSecondary)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if !views.isEmpty {
+                            Text("\(views) bekeken").foregroundStyle(Color.zfOutline).lineLimit(1)
+                        }
+                    }
+                    .font(.caption)
+                }
+                Text("Laatste bericht" + (topic.lastPostBy.isEmpty ? "" : " door \(topic.lastPostBy)")
+                     + " · " + (topic.lastPostAgo.isEmpty ? topic.lastPostAt : topic.lastPostAgo))
+                    .font(.footnote)
+                    .foregroundStyle(Color.zfSecondary)
+                    .lineLimit(1)
             }
         }
-        .padding(.vertical, 2)
+        .padding(.horizontal, 8).padding(.vertical, 10)
+    }
+}
+
+extension View {
+    /// Een rij in een lijst in de huisstijl: wit (of lichtgeel als vastgezet), tot de rand, met een dunne lijn.
+    func zfRow(sticky: Bool = false) -> some View {
+        listRowInsets(EdgeInsets())
+            .listRowBackground(sticky ? Color.zfSticky : Color.zfRow)
+            .listRowSeparatorTint(Color(light: 0xD9DFE5, dark: 0x2B3035))
+    }
+
+    /// Een grijs kopje als rij in een lijst; het eerste met weinig ruimte onder de kopbalk (4 punten).
+    func zfLabelRow(first: Bool = false) -> some View {
+        listRowInsets(EdgeInsets(top: first ? 4 : 8, leading: 0, bottom: 0, trailing: 0))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
     }
 }
 
@@ -278,19 +331,23 @@ struct ForumIndexView: View {
 
     var body: some View {
         List {
-            ForEach(sections) { s in
-                SwiftUI.Section(s.name) {
-                    ForEach(s.categories) { c in
-                        NavButton(route: Route.category(url: c.url, name: c.name), before: {
-                            let u = c.url
-                            Task { await app.client.prefetchTopicList(u) }
-                        }) {
-                            CategoryRow(category: c)
-                        }
+            ForEach(Array(sections.enumerated()), id: \.element.id) { i, s in
+                SectionLabel(text: s.name).zfLabelRow(first: i == 0)
+                ForEach(s.categories) { c in
+                    // Al ophalen zodra je de categorie aanraakt, niet pas bij loslaten (scheelt 0,1-0,3 s). Voor een
+                    // lijst mag dat: die markeert niets als gelezen. Zoals CategoryCard in de Android-app.
+                    NavButton(route: Route.category(url: c.url, name: c.name), onPress: {
+                        let u = c.url
+                        Task { await app.client.prefetchTopicList(u) }
+                    }, chevronPadding: 12) {
+                        CategoryRow(category: c)
                     }
+                    .zfRow()
                 }
             }
         }
+        .listStyle(.plain)
+        .zfListBackground()
         .readingTextSize()
         .overlay {
             if sections.isEmpty {
@@ -299,6 +356,7 @@ struct ForumIndexView: View {
             }
         }
         .navigationTitle("Forum")
+        .inlineTitle()
         .refreshable { await load() }
         .task {
             if sections.isEmpty, let c = await app.client.cachedForumIndex() { sections = c }
@@ -319,16 +377,16 @@ struct CategoryRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(category.name).font(.headline)
+            Text(category.name).font(.headline).foregroundStyle(Color.zfTitle)
             if !category.description.isEmpty {
-                Text(category.description).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                Text(category.description).font(.subheadline).foregroundStyle(Color.zfText).lineLimit(2)
             }
             if !category.lastTopic.isEmpty {
                 Text("Laatst: \(category.lastTopic)" + (category.lastBy.isEmpty ? "" : " — \(category.lastBy)"))
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    .font(.caption).foregroundStyle(Color.zfSecondary).lineLimit(1)
             }
         }
-        .padding(.vertical, 2)
+        .padding(.leading, 12).padding(.vertical, 10)
     }
 }
 

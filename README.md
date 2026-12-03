@@ -3,6 +3,7 @@
 App voor [zeilersforum.nl](https://zeilersforum.nl) op iPhone en iPad. De Android-versie staat in een eigen repo, [Zeilersforum](https://github.com/kwillems/Zeilersforum). Daar is uitgezocht hoe het forum werkt. Deze app gebruikt dezelfde aanpak, vertaald naar Swift.
 
 ## Functies
+- Huisstijl van de site, zoals de Android-app: blauwe kopbalk met het zeillogo, grijze kopjes, titels in het forumblauw op witte rijen, vastgezette onderwerpen lichtgeel; ook een donkere versie. Links in elke rij het aantal reacties zoals de site het toont (bijv. "10.1K"), rechts het aantal keer bekeken
 - Tabbladen **Recent** (Recente discussies, periode instelbaar), **Forum** (categorieën en subcategorieën), **Zoeken** (hele bericht of alleen titels; afgelopen jaar of alles) en **Mijn** (meegedaan, zelf gestart, privéberichten, instellingen)
 - Onderwerpen lezen met foto's, citaten, tabellen, smileys (als emoji), video-links en bijlagen; pagina's laden vanzelf bij tijdens het scrollen, omlaag én omhoog
 - Volgorde **oud → nieuw** of **nieuw → oud**, "verder waar je was gebleven", naar een bepaalde pagina, of met de pijlen linksonder in één keer naar het begin of het einde (ook bij heel lange onderwerpen). Zijn er nieuwe berichten, dan opent een onderwerp (bij oud → nieuw, met "verder waar je was" aan) bij wat het eerst komt: waar je was gebleven of het eerste nieuwe bericht
@@ -10,13 +11,14 @@ App voor [zeilersforum.nl](https://zeilersforum.nl) op iPhone en iPad. De Androi
 - Na een sprong licht de kop van het bericht even op, met een labeltje dat zegt waarom: "Hier was je", "Eerste nieuwe", "Jouw bericht" of "Gelinkt bericht"
 - "Wie leest er mee?" bovenaan een onderwerp (als je bent ingelogd)
 - Fotoviewer met vegen en zoomen
-- Inloggen (wachtwoord in de sleutelhanger), automatisch opnieuw inloggen als de sessie verlopen is
+- Inloggen (wachtwoord in de sleutelhanger), automatisch opnieuw inloggen als de sessie verlopen is: het forum stuurt je na het inloggen meteen door naar de pagina die je wilde zien, en na een kwartier stilte gaat het eerste verzoek alleen, zodat het forum de onthoud-mij-cookie niet als gestolen ziet
 - Reageren, citeren, nieuw onderwerp, eigen berichten bewerken en verwijderen
 - Opmaakbalk (vet, cursief, onderstrepen, doorhalen, citaat, link, lijsten, kleur, grootte, afbeelding, video, code, spoiler, centreren), de smileys van het forum, en een Voorbeeld dat het forum zelf opmaakt. De opmaakbalk staat onderaan (boven het toetsenbord) of bovenaan: Instellingen → Berichtveld
 - Bijlagen: foto's (verkleind tot max. 1024 px), met "Invoegen" op de plek van de cursor, en bestanden van de typen die het forum toestaat (max. 6 per bericht)
 - Privéberichten: postvak in, verzonden, lezen, beantwoorden, nieuw bericht en verwijderen, met teller voor ongelezen berichten
 - Foto's in berichten: altijd laden, alleen via wifi, of pas na een tik
 - Threads verbergen: zet het aan onder Instellingen → Threads verbergen; dan staat er bij elke thread in Recent, de categorieën en Mijn een knop (doorgestreept oog, of naar links vegen) om die weg te halen, met "Ongedaan maken". Onder Instellingen zie je welke threads verborgen zijn en kun je ze weer tonen
+- Een categorie wordt al opgehaald zodra je hem aanraakt, niet pas bij loslaten
 - Forumlinks in berichten openen in de app
 - Instelbaar app-icoon (twaalf varianten met de twee zeilen, dezelfde als op Android) via Instellingen → App-icoon
 - iPad: de berichten blijven op een leesbare breedte

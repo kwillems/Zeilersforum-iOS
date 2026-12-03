@@ -19,6 +19,11 @@ public struct TopicSummary: Hashable, Sendable, Identifiable {
     public var hasAttachment: Bool
     /// Aantal nieuwe berichten sinds je laatste bezoek ("(2 Nieuw)" op de site); 0 = geen.
     public var newCount: Int
+    /// Vastgezet onderwerp (lichtgeel op de site).
+    public var sticky: Bool = false
+    /// Aantallen zoals de site ze toont, ook afgekort ("10.1K"); bekeken in hoofdletters.
+    public var repliesText: String = ""
+    public var viewsText: String = ""
 }
 
 public struct TopicsPage: Sendable {

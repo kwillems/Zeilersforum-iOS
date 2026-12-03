@@ -37,14 +37,18 @@ public enum ForumParser {
                 category: row.one("span.ktopic-category a")?.txt ?? "",
                 author: row.one("span.ktopic-by a")?.txt ?? "",
                 startedAt: (row.one("span.ktopic-posted-time")?.txt ?? "").removingPrefix("Onderwerp gestart op").trimmed,
-                replies: Int(row.one("td.kcol-ktopicreplies strong")?.txt ?? "") ?? 0,
-                views: Int(row.one("span.ktopic-views-number")?.txt ?? "") ?? 0,
+                replies: count(row.one("td.kcol-ktopicreplies strong")?.txt),
+                views: count(row.one("span.ktopic-views-number")?.txt),
                 lastPostBy: row.one("span.ktopic-latest-post a.kwho-user, span.ktopic-latest-post a[class^=kwho]")?.txt ?? "",
                 lastPostAt: date?.txt ?? "",
                 lastPostAgo: date?.at("title") ?? "",
                 lastPostUrl: lastLink?.abs("href").nilIfBlank ?? topicUrl,
                 hasAttachment: row.one("span.ktopicattach") != nil,
-                newCount: newCount
+                newCount: newCount,
+                // Kunena geeft vastgezette onderwerpen de rij-klasse krow1-stickymsg / krow2-stickymsg.
+                sticky: row.classes.contains("stickymsg"),
+                repliesText: (row.one("td.kcol-ktopicreplies strong")?.txt ?? "").trimmed,
+                viewsText: (row.one("span.ktopic-views-number")?.txt ?? "").trimmed.uppercased()
             )
         }
         let (page, total) = pagination(doc)
@@ -657,6 +661,35 @@ public enum ForumParser {
     }
 
     // MARK: - Hulpfuncties
+
+    private static let countRe = regex(#"^(\d+(?:[.,]\d+)?)\s*([KkMm]?)$"#)
+
+    /// Aantal zoals Kunena het toont: "1.234" = 1234, "10.1K" = 10100, "1,2M" = 1200000, "3.89m" = 3890000.
+    /// Zonder K/M is een punt of komma een duizendtal-scheiding; met K/M een decimaal. Onleesbaar = 0.
+    /// Gelijk aan count() in de Android-app.
+    public static func count(_ text: String?) -> Int {
+        let t = (text ?? "").trimmed
+        guard let g = countRe.groups(in: t) else { return 0 }
+        let factor: Double
+        switch g[2].lowercased() {
+        case "k": factor = 1_000
+        case "m": factor = 1_000_000
+        default: factor = 1
+        }
+        if factor == 1 { return Int(g[1].replacingOccurrences(of: ".", with: "").replacingOccurrences(of: ",", with: "")) ?? 0 }
+        guard let n = Double(g[1].replacingOccurrences(of: ",", with: ".")) else { return 0 }
+        return Int((n * factor).rounded())
+    }
+
+    private static let profileBoxRe = regex(#"(?<![\w-])id\s*=\s*["']kprofilebox["']"#)
+    private static let guestClassRe = regex(#"(?<![\w-])class\s*=\s*["'][^"']*\bk_guest\b"#)
+
+    /// Snel (zonder de pagina door te lezen) of een forumpagina als lid terugkwam: true/false via het
+    /// profielblok, nil als de pagina geen profielblok heeft. Gelijk aan quickLoggedIn() in de Android-app.
+    public static func quickLoggedIn(_ html: String) -> Bool? {
+        guard profileBoxRe.matches(html) else { return nil }
+        return !guestClassRe.matches(html)
+    }
 
     public static func topicId(_ url: String) -> String {
         regex(#"/(\d+)-[^/?#]*"#).lastGroup(1, in: url) ?? url

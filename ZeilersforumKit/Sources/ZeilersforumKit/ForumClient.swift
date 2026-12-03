@@ -122,6 +122,52 @@ public actor ForumClient {
 
     public var hasCredentials: Bool { credentials.load() != nil }
 
+    // MARK: - Sessiepoort
+
+    /// Na zo lang geen antwoord als lid kan de sessie verlopen zijn: dan eerst één verzoek alleen.
+    /// Gemeten (nov. 2026): een sessie blijft bij de site minstens 31 minuten geldig; 15 is ruim veilig.
+    public static let sessionQuiet: TimeInterval = 15 * 60
+
+    /// Wanneer de site voor het laatst als lid antwoordde. Is de sessie verlopen, dan logt Joomla je bij het
+    /// volgende verzoek in met het onthoud-cookie en geeft een nieuw cookie mee. Komen er dan twee verzoeken
+    /// tegelijk met hetzelfde oude cookie, dan ziet Joomla dat als gestolen cookie en wist het álle onthoud-cookies
+    /// van het account (ook die van de browser). Daarom gaat na een stilte eerst één verzoek alleen; de rest wacht
+    /// tot dat met een vers cookie terug is. Zoals oneAtATimeAfterQuiet in de Android-app.
+    private var lastAlive = Date.distantPast
+    private var gateBusy = false
+    private var gateWaiters: [CheckedContinuation<Void, Never>] = []
+
+    private func sessionAlive() { lastAlive = Date() }
+
+    private var sessionMayHaveExpired: Bool {
+        Date().timeIntervalSince(lastAlive) > Self.sessionQuiet && credentials.load() != nil
+    }
+
+    private func enterGate() async {
+        if !gateBusy { gateBusy = true; return }
+        await withCheckedContinuation { gateWaiters.append($0) }
+    }
+
+    private func leaveGate() {
+        if gateWaiters.isEmpty { gateBusy = false } else { gateWaiters.removeFirst().resume() }
+    }
+
+    private func oneAtATimeAfterQuiet<T>(_ block: () async throws -> T) async throws -> T {
+        if !sessionMayHaveExpired { return try await block() }
+        await enterGate()
+        if !sessionMayHaveExpired {
+            leaveGate()
+            return try await block()
+        }
+        defer { leaveGate() }
+        return try await block()
+    }
+
+    /// Antwoord van een forumpagina: kwam die als lid terug, dan is de sessie (weer) goed.
+    private func noteSession(_ html: String) {
+        if ForumParser.quickLoggedIn(html) == true { sessionAlive() }
+    }
+
     // MARK: - HTTP
 
     /// GET; bij een tijdelijke serverfout (5xx) wordt het na een korte pauze nog één keer geprobeerd.
@@ -130,13 +176,19 @@ public actor ForumClient {
         var req = URLRequest(url: u)
         headers.forEach { req.setValue($1, forHTTPHeaderField: $0) }
         for attempt in 0..<2 {
-            let (data, resp) = try await session.data(for: req)
-            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            if (200..<300).contains(code) {
-                cookies.persist()
-                return decode(data)
+            let html: String? = try await oneAtATimeAfterQuiet {
+                let (data, resp) = try await session.data(for: req)
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                if (200..<300).contains(code) {
+                    cookies.persist()
+                    let html = decode(data)
+                    noteSession(html)
+                    return html
+                }
+                if code < 500 || attempt == 1 { throw ForumError("Server gaf \(code)") }
+                return nil
             }
-            if code < 500 || attempt == 1 { throw ForumError("Server gaf \(code)") }
+            if let html { return html }
             try await Task.sleep(nanoseconds: 800_000_000)
         }
         throw ForumError("Onbereikbaar")
@@ -151,12 +203,16 @@ public actor ForumClient {
         req.setValue(contentType, forHTTPHeaderField: "Content-Type")
         req.setValue(url, forHTTPHeaderField: "Referer")
         headers.forEach { req.setValue($1, forHTTPHeaderField: $0) }
-        let (data, resp) = try await session.data(for: req)
-        let http = resp as? HTTPURLResponse
-        let code = http?.statusCode ?? 0
-        if !(200..<400).contains(code) { throw ForumError("Server gaf \(code)") }
-        cookies.persist()
-        return (decode(data), http?.url?.absoluteString ?? url)
+        return try await oneAtATimeAfterQuiet {
+            let (data, resp) = try await session.data(for: req)
+            let http = resp as? HTTPURLResponse
+            let code = http?.statusCode ?? 0
+            if !(200..<400).contains(code) { throw ForumError("Server gaf \(code)") }
+            cookies.persist()
+            let html = decode(data)
+            noteSession(html)
+            return (html, http?.url?.absoluteString ?? url)
+        }
     }
 
     private func decode(_ data: Data) -> String {
@@ -232,15 +288,24 @@ public actor ForumClient {
         }
         let page = try await fetch()
         if page.loggedIn || credentials.load() == nil { return page }
-        return try await tryAutoLogin() ? try await fetch() : page
+        // Opnieuw inloggen en meteen op deze pagina laten uitkomen: één verzoek minder.
+        switch await tryAutoLogin(landing: cu) {
+        case .done(let landed?):
+            let html = ForumParser.withoutComponent(landed)
+            return FetchedPage(html: html, doc: parseDoc(html, url))
+        case .done(nil): return try await fetch()
+        case .failed: return page
+        }
     }
 
     /// GET als lid: is de sessie verlopen terwijl er inloggegevens zijn opgeslagen, dan eerst
     /// opnieuw inloggen. Anders mist de pagina alles wat alleen voor leden is.
+    /// Niet op het adres laten uitkomen: dit is ook voor adressen die iets doen (zoals verwijderen).
     private func getAsMember(_ url: String) async throws -> String {
         let html = try await get(url)
         if ForumParser.isLoggedIn(html) || credentials.load() == nil { return html }
-        return try await tryAutoLogin() ? try await get(url) : html
+        if case .done = await tryAutoLogin(landing: nil) { return try await get(url) }
+        return html
     }
 
     /// Een pagina waarvoor je ingelogd moet zijn; logt zo nodig eerst automatisch in.
@@ -248,7 +313,7 @@ public actor ForumClient {
         var html = try await get(url)
         var doc = parseDoc(html, url)
         if !ForumParser.isLoggedIn(doc) {
-            guard try await tryAutoLogin() else { throw NotLoggedInError() }
+            guard case .done = await tryAutoLogin(landing: nil) else { throw NotLoggedInError() }
             html = try await get(url)
             doc = parseDoc(html, url)
         }
@@ -396,28 +461,49 @@ public actor ForumClient {
 
     // MARK: - Inloggen
 
-    private var loginTask: Task<Void, Error>?
+    private var loginTask: Task<LoginResult, Error>?
+
+    /// Waar de site na het inloggen naartoe stuurde: de HTML en het adres.
+    struct LoginResult: Sendable { let html: String; let url: String }
+
+    /// Het losse inlogformulier (2 kB) in plaats van de voorpagina van de website (90 kB).
+    public static let loginFormUrl = "\(base)/index.php/cb-login?tmpl=component"
 
     /// Logt in; gooit een ForumError met de melding van de site als het mislukt.
     public func login(username: String, password: String) async throws {
-        // Eén inlogpoging tegelijk.
-        while let t = loginTask { _ = try? await t.value; if loginTask == t { loginTask = nil } }
-        let task = Task { try await self.doLogin(username: username.trimmed, password: password) }
-        loginTask = task
-        defer { if loginTask == task { loginTask = nil } }
-        try await task.value
+        _ = try await login(username: username, password: password, landing: Self.componentUrl(Self.recentUrl))
     }
 
-    private func doLogin(username: String, password: String) async throws {
+    /// Logt in en laat de site daarna doorsturen naar [landing] (alleen het forumgedeelte); die pagina komt terug
+    /// in het resultaat, zodat hij niet nog een keer opgehaald hoeft te worden.
+    private func login(username: String, password: String, landing: String) async throws -> LoginResult {
+        // Eén inlogpoging tegelijk.
+        while let t = loginTask { _ = try? await t.value; if loginTask == t { loginTask = nil } }
+        let task = Task { try await self.doLogin(username: username.trimmed, password: password, landing: landing) }
+        loginTask = task
+        defer { if loginTask == task { loginTask = nil } }
+        return try await task.value
+    }
+
+    /// Doorsturen na het inloggen (Community Builder): "B:" + base64 van het adres, net als in het
+    /// verborgen veld "return" van het inlogformulier zelf.
+    public static func cbReturn(_ url: String) -> String { "B:" + Data(url.utf8).base64EncodedString() }
+
+    /// Of het inloggen uitkwam op [landing] (zonder #anker vergeleken).
+    static func landedOn(_ finalUrl: String, _ landing: String) -> Bool { finalUrl.before("#") == landing.before("#") }
+
+    private func doLogin(username: String, password: String, landing: String) async throws -> LoginResult {
         // Schone sessie, zodat altijd met het opgegeven account wordt ingelogd.
         cookies.clear()
         if username != status.username { cache?.clear() }
-        let home = try await get("\(Self.base)/")
-        guard let (action, hidden) = ForumParser.loginForm(home) else {
+        var form = (try? await get(Self.loginFormUrl)).flatMap(ForumParser.loginForm)
+        if form == nil { form = ForumParser.loginForm(try await get("\(Self.base)/")) }
+        guard let (action, hidden) = form else {
             throw ForumError("Inlogformulier niet gevonden op de website")
         }
-        let fields = hidden + [("username", username), ("passwd", password), ("remember", "yes"), ("Submit", "")]
-        let (result, _) = try await post(action, body: Self.formEncode(fields), contentType: "application/x-www-form-urlencoded")
+        let fields = hidden.filter { $0.0 != "return" } + [("return", Self.cbReturn(landing)),
+            ("username", username), ("passwd", password), ("remember", "yes"), ("Submit", "")]
+        let (result, finalUrl) = try await post(action, body: Self.formEncode(fields), contentType: "application/x-www-form-urlencoded")
         var ok = ForumParser.isLoggedIn(result)
         if !ok { ok = ForumParser.isLoggedIn(try await get("\(Self.base)/")) }
         guard ok else {
@@ -425,6 +511,7 @@ public actor ForumClient {
             throw ForumError(ForumParser.loginError(result) ?? "Inloggen mislukt")
         }
         credentials.save(.init(username: username, password: password))
+        sessionAlive()
         let avatar = ForumParser.myAvatar(result)
         update {
             if $0.username != username { $0.avatar = nil }
@@ -432,26 +519,40 @@ public actor ForumClient {
             $0.loggedIn = true
             if let avatar { $0.avatar = avatar }
         }
-        if status.avatar == nil { await lookupAvatar(username) }
+        if status.avatar == nil { Task { await self.lookupAvatar(username) } }
+        return LoginResult(html: result, url: finalUrl)
     }
 
-    private var autoLoginTask: Task<Bool, Never>?
+    private enum Relogin {
+        /// Opnieuw ingelogd; de gevraagde pagina als die meteen meekwam, anders nil.
+        case done(String?)
+        case failed
+    }
+
+    private var autoLoginTask: Task<LoginResult?, Never>?
     private var lastAutoLoginFailure: Date?
 
     /// Opnieuw inloggen; laden er meerdere schermen tegelijk, dan logt er maar één in.
     /// Na een mislukte poging (wachtwoord gewijzigd, geen verbinding) wordt het 2 minuten niet opnieuw geprobeerd.
-    private func tryAutoLogin() async throws -> Bool {
-        guard let c = credentials.load() else { return false }
-        if let t = autoLoginTask { return await t.value }
-        if let f = lastAutoLoginFailure, Date().timeIntervalSince(f) < 120 { return false }
-        let task = Task { () -> Bool in
-            do { try await self.login(username: c.username, password: c.password); return true } catch { return false }
+    /// Met [landing] stuurt de site je na het inloggen meteen door naar die pagina.
+    private func tryAutoLogin(landing: String?) async -> Relogin {
+        guard let c = credentials.load() else { return .failed }
+        func result(_ r: LoginResult?) -> Relogin {
+            guard let r else { return .failed }
+            if let landing, Self.landedOn(r.url, landing), ForumParser.quickLoggedIn(r.html) == true { return .done(r.html) }
+            return .done(nil)
+        }
+        if let t = autoLoginTask { return result(await t.value) }
+        if let f = lastAutoLoginFailure, Date().timeIntervalSince(f) < 120 { return .failed }
+        let target = landing ?? Self.componentUrl(Self.recentUrl)
+        let task = Task { () -> LoginResult? in
+            try? await self.login(username: c.username, password: c.password, landing: target)
         }
         autoLoginTask = task
-        let ok = await task.value
+        let r = await task.value
         autoLoginTask = nil
-        lastAutoLoginFailure = ok ? nil : Date()
-        return ok
+        lastAutoLoginFailure = r == nil ? Date() : nil
+        return result(r)
     }
 
     /// Reserve: avatar opzoeken via een bericht van jezelf in de zoekfunctie.
@@ -553,7 +654,7 @@ public actor ForumClient {
         }
         // Verlopen sessie: het forum geeft dan een leeg antwoord ("[]"); eerst opnieuw inloggen.
         var html = ForumParser.previewHtml(try await ask())
-        if html == nil, credentials.load() != nil, try await tryAutoLogin() { html = ForumParser.previewHtml(try await ask()) }
+        if html == nil, credentials.load() != nil, case .done = await tryAutoLogin(landing: nil) { html = ForumParser.previewHtml(try await ask()) }
         guard let html else { throw ForumError("Voorbeeld niet beschikbaar") }
         return ForumParser.previewBlocks(html)
     }

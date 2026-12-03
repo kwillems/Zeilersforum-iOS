@@ -33,6 +33,7 @@ let pages: [(String, String)] = [
     ("topic.html", ForumClient.componentUrl(topicUrl)),
     ("search.html", ForumClient.componentUrl(searchUrl)),
     ("home.html", "https://zeilersforum.nl/"),
+    ("loginform.html", ForumClient.loginFormUrl),
 ]
 
 func download(_ url: String) -> String? {
@@ -132,6 +133,14 @@ section("Inlogformulier", "home.html") { html in
     check(f?.action.hasPrefix("https://zeilersforum.nl/") == true, "actie (\(f?.action ?? "-"))")
     check(!(f?.fields.isEmpty ?? true), "verborgen velden")
     check(!ForumParser.isLoggedIn(html), "niet ingelogd")
+}
+
+section("Los inlogformulier", "loginform.html") { html in
+    let f = ForumParser.loginForm(html)
+    check(f != nil, "inlogformulier gevonden")
+    check(f?.fields.contains { $0.0 == "return" && $0.1.hasPrefix("B:") } == true, "veld return als B:base64")
+    let r = ForumClient.cbReturn("https://zeilersforum.nl/index.php/cb-login?tmpl=component")
+    check(f?.fields.first { $0.0 == "return" }?.1 == r, "cbReturn gelijk aan het veld van de site: \(r)")
 }
 
 // MARK: - Zonder opgeslagen pagina's
@@ -263,6 +272,30 @@ section("Opmaakknoppen (BBCode)") { _ in
     check(BBCode.link(EditorText(""), url: "www.zeilersforum.nl", label: "forum").text == "[url=https://www.zeilersforum.nl]forum[/url]", "link")
     check(BBCode.removePhoto("a [attachment:3]x.jpg[/attachment]\nb", key: 3) == "a b", "foto weghalen")
     check(BBCode.smiley(EditorText("😀"), ":)").text == "😀 :) ", "emoji (UTF-16)")
+}
+
+section("Afgekorte aantallen en vastgezet") { _ in
+    let cases: [(String?, Int)] = [("7", 7), ("1.234", 1234), ("1,234", 1234), ("10.1K", 10100), ("10,1k", 10100),
+                                   ("620K", 620_000), ("1,2M", 1_200_000), ("3.89m", 3_890_000), (" 12 ", 12), ("", 0), (nil, 0), ("abc", 0)]
+    for (text, want) in cases {
+        check(ForumParser.count(text) == want, "count(\(text.map { "\"\($0)\"" } ?? "nil")) = \(ForumParser.count(text)), verwacht \(want)")
+    }
+    let html = """
+    <table id="kflattable">
+    <tr class="krow2-stickymsg"><td class="kcol-ktopicreplies"><strong>10.1K</strong></td><td><a class="ktopic-title" href="/index.php/forum-hoofdmenu-37/82-x/1-vast">Vast</a><span class="ktopic-views-number">3.89m</span></td></tr>
+    <tr class="krow1"><td class="kcol-ktopicreplies"><strong>1</strong></td><td><a class="ktopic-title" href="/index.php/forum-hoofdmenu-37/82-x/2-los">Los</a><span class="ktopic-views-number">12</span></td></tr>
+    </table>
+    """
+    let t = ForumParser.parseTopics(html, url: "https://zeilersforum.nl/").topics
+    check(t.count == 2, "twee onderwerpen")
+    guard t.count == 2 else { return }
+    check(t[0].sticky && !t[1].sticky, "vastgezet herkend")
+    check(t[0].replies == 10100 && t[0].repliesText == "10.1K", "reacties 10.1K: \(t[0].replies) / \(t[0].repliesText)")
+    check(t[0].views == 3_890_000 && t[0].viewsText == "3.89M", "bekeken 3.89m: \(t[0].views) / \(t[0].viewsText)")
+    check(t[1].replies == 1, "reacties 1")
+    check(ForumParser.quickLoggedIn(#"<div id="kprofilebox"><div class="k_guest">"#) == false, "gast")
+    check(ForumParser.quickLoggedIn(#"<div id="kprofilebox"><span>Welkom, Koen</span>"#) == true, "lid")
+    check(ForumParser.quickLoggedIn("<html></html>") == nil, "geen profielblok")
 }
 
 section("Bijlagen omnummeren") { _ in

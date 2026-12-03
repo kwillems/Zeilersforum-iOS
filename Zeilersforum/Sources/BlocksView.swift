@@ -157,6 +157,9 @@ struct AttachmentsView: View {
 struct RichTextView: View {
     let html: String
     @ScaledMetric(relativeTo: .body) private var indent: CGFloat = 22
+    /// Regelafstand zoals in de Android-app (22 bij letter 16, dus 1,375 × de lettergrootte). De lettergrootte zelf
+    /// gebruikt al ±1,19 × de letter; dit is wat erbij moet. Schaalt mee, ook met de grotere leesletter op de iPad.
+    @ScaledMetric(relativeTo: .body) private var lineGap: CGFloat = 3
 
     var body: some View {
         let paragraphs = RichText.paragraphs(html)
@@ -173,6 +176,7 @@ struct RichTextView: View {
         switch p {
         case .text(let t):
             Text(t)
+                .lineSpacing(lineGap)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         case .item(let marker, let depth, let t):
@@ -181,6 +185,7 @@ struct RichTextView: View {
                     .monospacedDigit()
                     .frame(width: indent, alignment: .leading)
                 Text(t)
+                    .lineSpacing(lineGap)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }

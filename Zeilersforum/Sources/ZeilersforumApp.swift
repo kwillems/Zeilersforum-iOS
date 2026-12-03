@@ -99,7 +99,9 @@ struct TabStack<Root: View>: View {
     var body: some View {
         NavigationStack(path: $path) {
             root()
+                .zfBar()
                 .navigationDestination(for: Route.self) { route in
+                    Group {
                     switch route {
                     case .topic(let url, let title, let newCount, let replies): TopicView(url: url, title: title, newCount: newCount, replies: replies)
                     case .category(let url, let name): TopicListView(url: url, title: name, isCategory: true)
@@ -109,6 +111,8 @@ struct TabStack<Root: View>: View {
                     case .settings: SettingsView()
                     case .hiddenTopics: HiddenTopicsView()
                     }
+                    }
+                    .zfBar()
                 }
         }
         .readingWidth()
@@ -141,7 +145,12 @@ extension EnvironmentValues {
 struct NavButton<Label: View>: View {
     let route: Route
     var before: () -> Void = {}
+    /// Al bij aanraken (niet pas bij loslaten). In een lijst die scrolt, meldt iOS een aanraking pas als je niet
+    /// gaat vegen. Alleen voor wat niets als gelezen markeert (een lijst ophalen mag, een onderwerp niet).
+    var onPress: (() -> Void)? = nil
     var chevron = true
+    /// Ruimte rechts van het pijltje (in rijen die tot de rand lopen).
+    var chevronPadding: CGFloat = 0
     @ViewBuilder let label: () -> Label
     @Environment(\.navigate) private var navigate
 
@@ -157,10 +166,22 @@ struct NavButton<Label: View>: View {
                     Image(systemName: "chevron.right")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.tertiary)
+                        .padding(.trailing, chevronPadding)
                 }
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressReportingStyle(onPress: onPress))
+    }
+}
+
+/// Zoals .plain, maar meldt het moment van aanraken.
+private struct PressReportingStyle: ButtonStyle {
+    let onPress: (() -> Void)?
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.6 : 1)
+            .onChange(of: configuration.isPressed) { _, pressed in if pressed { onPress?() } }
     }
 }
