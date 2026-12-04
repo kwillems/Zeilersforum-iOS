@@ -225,8 +225,13 @@ struct TopicView: View {
             // Waar je bent: het bericht bovenaan het scherm (niet een bericht dat al onder het scherm klaarstaat).
             .onChange(of: topId) { scheduleRememberTop() }
             .onDisappear { saveTop() }
-            // Scrol je zelf, dan niet meer onderaan vasthouden.
-            .onUserScroll { stopStayingAtEnd() }
+            // Scrol je zelf, dan niet meer onderaan vasthouden. En bovenaan de pagina erboven opnieuw proberen,
+            // voor het geval het ophalen eerder mislukte (geen verbinding) of werd overgeslagen.
+            .onUserScroll { stopStayingAtEnd(); retryEarlier() }
+            // Ook opnieuw proberen zodra het laden of de sprong klaar is: werd het eerder overgeslagen terwijl je
+            // al bovenaan stond, dan zat je anders vast bovenaan de geladen pagina (je moest eerst weer omlaag).
+            .onChange(of: loading) { if !loading { retryEarlier() } }
+            .onChange(of: scrollTarget == nil) { if scrollTarget == nil { retryEarlier() } }
             .onAwayFromTopChange { awayFromTop = $0 }
             .onChange(of: scrollTarget) {
                 guard let t = scrollTarget else { return }
@@ -693,6 +698,17 @@ struct TopicView: View {
         let all = rows
         guard let i = all.firstIndex(where: { $0.post.id == postId }), i < 10 else { return }
         Task { await loadEarlier(earlier) }
+    }
+
+    /// De pagina erboven opnieuw proberen als je bovenaan bent en er niets anders bezig is.
+    private func retryEarlier() {
+        guard let earlier = earlierPage, !pages.isEmpty, !loading, scrollTarget == nil, stayAtEndTask == nil,
+              topIndex < 10 else { return }
+        // Even wachten: na een sprong staat de scrollpositie (topId) pas daarna goed.
+        Task {
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            await loadEarlier(earlier)
+        }
     }
 
     /// De pagina boven de getoonde laden (omhoog scrollen), zonder dat wat je leest verspringt.
