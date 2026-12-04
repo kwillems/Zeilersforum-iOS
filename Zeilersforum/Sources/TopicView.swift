@@ -44,6 +44,12 @@ struct TopicView: View {
     /// Leesplek die nog opgeslagen moet worden (pas als het scrollen tot rust is gekomen). Een gewoon object, geen
     /// @State-waarden: wijzigen mag het scherm niet opnieuw laten opbouwen (dat hield een lus in stand).
     @State private var topSaver = TopSaver()
+    /// Pagina's die alvast worden opgehaald terwijl je naar de rand scrolt (zie scrolled(up:)), op URL.
+    @State private var pagePrefetch = PagePrefetch()
+    /// De ScrollViewReader-proxy, om ook buiten de opbouw van het scherm te kunnen scrollen (na het invoegen erboven).
+    @State private var scrollProxy = ProxyHolder()
+    /// Houdt de plek vast als er een pagina boven de lijst bij komt, zonder een veegbeweging te stoppen.
+    @State private var insertKeeper = InsertKeeper()
     @State private var showLogin = false
     @AppStorage(Settings.imageModeKey) private var imageModeRaw = ImageMode.always.rawValue
     /// Foto's die al vooruit zijn opgehaald.
@@ -172,6 +178,7 @@ struct TopicView: View {
 
     var body: some View {
         ScrollViewReader { proxy in
+            let _ = scrollProxy.set(proxy)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     header.id(Self.headerId)
@@ -214,12 +221,21 @@ struct TopicView: View {
                     if let p = laterPage {
                         HStack { Spacer(); ProgressView(); Spacer() }
                             .padding()
+                            // Per pagina een eigen regel: anders bleef het dezelfde regel, en startte zijn taak voor
+                            // de volgende pagina meteen opnieuw, ook al stond hij dan 25 berichten verder buiten beeld
+                            // (bij het openen werd zo ook de pagina daarna al opgehaald).
+                            .id("later-\(p)")
                             .task(id: p) {
                                 // Ruim van tevoren: zodra dit onderaan in beeld komt, de volgende pagina laden.
-                                while loading {
+                                while loading || scrollTarget != nil {
                                     if Task.isCancelled { return }
                                     try? await Task.sleep(nanoseconds: 100_000_000)
                                 }
+                                // Alleen als je echt bij het einde bent. Net toegevoegde berichten zijn nog niet gemeten
+                                // (hun hoogte wordt te klein geschat), dus deze regel kan al "in beeld" komen terwijl hij
+                                // nog 25 berichten verder staat; dan zou zonder scrollen al de pagina daarna komen.
+                                let index = topIndex
+                                guard index != Int.max, rows.count - index <= 15 else { return }
                                 await load(page: p, scrollToFirst: false)
                             }
                     } else if !pages.isEmpty {
@@ -232,7 +248,9 @@ struct TopicView: View {
                 .scrollTargetLayout()
                 .readingTextSize()
                 .readingColumn()
+                .background(ScrollViewFinder(keeper: insertKeeper))
             }
+            .onScrollSpotChange { insertKeeper.update($0) }
             // Houdt bij welk bericht bovenaan staat, en houdt dat op zijn plek als er erboven berichten bijkomen.
             .scrollPosition(id: $topId, anchor: .topLeading)
             // Waar je bent: het bericht bovenaan het scherm (niet een bericht dat al onder het scherm klaarstaat).
@@ -241,6 +259,7 @@ struct TopicView: View {
             // Scrol je zelf, dan niet meer onderaan vasthouden. En bovenaan de pagina erboven opnieuw proberen,
             // voor het geval het ophalen eerder mislukte (geen verbinding) of werd overgeslagen.
             .onUserScroll { userScrolls += 1; stopStayingAtEnd(); retryEarlier(gesture: true) }
+            .onUserScrollStep { up in scrolled(up: up) }
             // Ook opnieuw proberen zodra het laden of de sprong klaar is: werd het eerder overgeslagen terwijl je
             // al bovenaan stond, dan zat je anders vast bovenaan de geladen pagina (je moest eerst weer omlaag).
             .onChange(of: loading) { if !loading { retryEarlier() } }
@@ -556,6 +575,11 @@ struct TopicView: View {
 
     /// [fresh]: net van het forum (niet de bewaarde versie).
     private func apply(_ p: TopicPage, fresh: Bool = true) {
+        // Een pagina boven wat er al staat: zorgen dat de plek blijft (zie InsertKeeper).
+        if pages[p.page] == nil, let lo = pages.keys.min(), let hi = pages.keys.max(),
+           order == .oldestFirst ? p.page < lo : p.page > hi {
+            insertKeeper.arm()
+        }
         defer { if fresh { updateNewFrom() } }
         // De opgemaakte tekst alvast buiten het tekenen berekenen; RichTextView pakt hem daarna zo uit het geheugen.
         let blocks = p.posts.flatMap(\.blocks)
@@ -687,7 +711,10 @@ struct TopicView: View {
             // In een eigen taak: verdwijnt het laadregeltje dat dit startte uit beeld, dan breekt iOS
             // die af; het ophalen moet dan gewoon doorgaan.
             let client = app.client
-            let p = try await Task { try await client.topicPage(pageUrl) }.value
+            // Alvast opgehaald (terwijl je hierheen scrolde)? Dan die; mislukte dat, dan gewoon opnieuw.
+            let early = await pagePrefetch.take(pageUrl)?.value
+            let p: TopicPage
+            if let early { p = early } else { p = try await Task { try await client.topicPage(pageUrl) }.value }
             apply(p)
             markRead(p)
             if let focus {
@@ -760,18 +787,33 @@ struct TopicView: View {
     private func loadAheadUp(from postId: String) {
         guard let earlier = earlierPage else { return }
         let all = rows
-        guard let i = all.firstIndex(where: { $0.post.id == postId }) else { return }
-        // Het forum doet er een paar seconden over; zo ver van tevoren al ophalen dat de pagina klaarligt
-        // als hij bij 10 berichten van de bovenkant wordt toegevoegd (anders zag je bovenaan het wieltje).
-        if i < 25 { prefetch(page: earlier) }
-        guard i < 10 else { return }
+        guard let i = all.firstIndex(where: { $0.post.id == postId }), i < 10 else { return }
         Task { await loadEarlier(earlier) }
     }
 
-    /// Een pagina alvast op de achtergrond ophalen (nog niet tonen); het laden daarna pakt hem meteen.
+    /// Je scrolt (zelf) een stuk omhoog of omlaag. Het forum doet een paar seconden over een pagina: bij vlot
+    /// scrollen ben je de laatste 10 berichten voorbij voordat hij binnen is. Daarom de pagina aan die kant alvast
+    /// ophalen (nog niet tonen) zodra je binnen 25 berichten van de rand bent, maar alleen als je die kant op
+    /// scrolt: bij het openen, bij stil lezen of tijdens een sprong gaat er geen extra verzoek naar het forum.
+    private func scrolled(up: Bool) {
+        guard !loading, scrollTarget == nil, stayAtEndTask == nil else { return }
+        let index = topIndex
+        guard index != Int.max else { return }
+        if up {
+            if let earlier = earlierPage, index < 25 { prefetch(page: earlier) }
+        } else if let later = laterPage, rows.count - index <= 28 {
+            // Het bericht bovenaan het scherm; daaronder staan er nog een paar in beeld.
+            prefetch(page: later)
+        }
+    }
+
+    /// Een pagina alvast op de achtergrond ophalen; het toevoegen (bij 10 berichten van de rand) pakt hem op.
     private func prefetch(page: Int) {
         guard pages[page] == nil else { return }
-        app.client.prefetchTopicPage(ForumParser.pageUrl(baseUrl, page: page, perPage: perPage))
+        let url = ForumParser.pageUrl(baseUrl, page: page, perPage: perPage)
+        guard pagePrefetch.tasks[url] == nil else { return }
+        let client = app.client
+        pagePrefetch.tasks[url] = Task { try? await client.topicPage(url) }
     }
 
     /// De pagina erboven opnieuw proberen als je bovenaan bent en er niets anders bezig is.
@@ -806,23 +848,35 @@ struct TopicView: View {
         if pages[page] == nil { earlierFailed = page; return }
         // Het bericht dat bovenaan stond, daar laten staan (bovenaan gescrold: het eerste oude bericht).
         let oldFirst = rows.first { $0.page != page }?.post.id
-        let atTop = topId == nil || topId == Self.headerId || topId == Self.earlierId
-        let anchor = atTop ? oldFirst : (rows.contains { $0.post.id == topId } ? topId : nil)
-        if let anchor {
-            topId = anchor
-            DispatchQueue.main.async { topId = anchor }
+        // Het bericht dat nu bovenaan staat (het scherm is nog niet bijgewerkt); stond de kop of het laadregeltje
+        // bovenaan, dan het eerste bericht van wat er al stond.
+        let current = topId.flatMap { id in rows.contains { $0.post.id == id } ? id : nil }
+        guard let anchor = current ?? oldFirst else { return }
+        // Het verschuiven gebeurt via de scrollview zelf (InsertKeeper): dat laat een veegbeweging doorlopen.
+        // Alleen als die er niet is, zelf terugzetten als de plek kwijt is (dat stopt een veegbeweging).
+        guard !insertKeeper.canKeep else { return }
+        topId = anchor
+        let anchorIndex = rows.firstIndex { $0.post.id == anchor } ?? 0
+        for delay in [0.0, 0.15] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                let index = topIndex
+                let lost = topId == nil || topId == Self.headerId || topId == Self.earlierId
+                    || (index != Int.max && index < anchorIndex - 6)
+                guard lost else { return }
+                var quiet = Transaction()
+                quiet.disablesAnimations = true
+                withTransaction(quiet) { scrollProxy.proxy?.scrollTo(anchor, anchor: .topLeading) }
+                topId = anchor
+            }
         }
     }
 
     /// Zoals in de Android-app: de volgende pagina al laden als je nog 10 berichten van het einde bent,
     /// zodat het scrollen doorloopt in plaats van onderaan op de pagina te wachten.
     private func loadAhead(from postId: String) {
-        guard let next = laterPage else { return }
+        guard let next = laterPage, !loading else { return }
         let all = rows
-        guard let i = all.firstIndex(where: { $0.post.id == postId }) else { return }
-        // Net als omhoog: ruim van tevoren ophalen, pas bij 10 berichten van het einde toevoegen.
-        if i >= all.count - 25 { prefetch(page: next) }
-        guard i >= all.count - 10, !loading else { return }
+        guard let i = all.firstIndex(where: { $0.post.id == postId }), i >= all.count - 10 else { return }
         Task { await load(page: next, scrollToFirst: false) }
     }
 
@@ -1164,6 +1218,26 @@ private extension View {
         }
     }
 
+    /// Bij elke 150 punten die je zelf scrolt (tijdens slepen of uitlopen, niet bij een sprong van de app): omhoog of niet.
+    /// Inhoudshoogte en scrollpositie bij elke verandering (voor InsertKeeper).
+    @ViewBuilder func onScrollSpotChange(_ action: @escaping (ScrollSpot) -> Void) -> some View {
+        if #available(iOS 18.0, macOS 15.0, *) {
+            onScrollGeometryChange(for: ScrollSpot.self) {
+                ScrollSpot(height: $0.contentSize.height, offset: $0.contentOffset.y)
+            } action: { _, spot in action(spot) }
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder func onUserScrollStep(_ action: @escaping (_ up: Bool) -> Void) -> some View {
+        if #available(iOS 18.0, macOS 15.0, *) {
+            modifier(UserScrollStep(action: action))
+        } else {
+            self
+        }
+    }
+
     @ViewBuilder func onUserScroll(_ action: @escaping () -> Void) -> some View {
         if #available(iOS 18.0, macOS 15.0, *) {
             onScrollPhaseChange { _, phase in if phase == .interacting { action() } }
@@ -1171,6 +1245,106 @@ private extension View {
             self
         }
     }
+}
+
+@available(iOS 18.0, macOS 15.0, *)
+private struct UserScrollStep: ViewModifier {
+    let action: (Bool) -> Void
+    /// Gewone klasse: bijhouden of jij scrolt mag het scherm niet opnieuw laten opbouwen.
+    private final class State { var byUser = false }
+    @SwiftUI.State private var state = State()
+
+    func body(content: Content) -> some View {
+        content
+            .onScrollPhaseChange { _, phase in state.byUser = phase == .interacting || phase == .decelerating }
+            .onScrollGeometryChange(for: Int.self) { Int(($0.contentOffset.y / 150).rounded(.down)) } action: { old, new in
+                // Een grote sprong is geen veegbeweging maar het opschuiven na het invoegen van een pagina erboven.
+                if state.byUser && new != old && abs(new - old) < 20 { action(new < old) }
+            }
+    }
+}
+
+/// Inhoudshoogte en scrollpositie van de lijst.
+struct ScrollSpot: Equatable {
+    var height: CGFloat
+    var offset: CGFloat
+}
+
+/// Komt er een pagina boven de lijst bij, dan wordt de lijst 25 berichten hoger. Blijft de scrollpositie gelijk, dan
+/// sta je ineens bovenaan de nieuwe pagina (zo ging het op de iPad; SwiftUI houdt de plek niet altijd vast). Dit
+/// schuift de scrollpositie dan direct in de scrollview zelf even ver op als de lijst groeide: zo blijft je plek, en
+/// loopt een veegbeweging gewoon door, zoals in de Android-app. Hield SwiftUI de plek wel vast, dan gebeurt er niets.
+@MainActor
+final class InsertKeeper {
+    #if os(iOS)
+    weak var scrollView: UIScrollView?
+    /// Alleen met de scrollview én de scrollmeting (iOS 18); anders zet TopicView de plek zelf terug.
+    var canKeep: Bool {
+        guard scrollView != nil else { return false }
+        if #available(iOS 18.0, *) { return true } else { return false }
+    }
+    #else
+    var canKeep: Bool { false }
+    #endif
+    private var last = ScrollSpot(height: 0, offset: 0)
+    private var before: ScrollSpot?
+
+    /// Er komt zo een pagina boven de lijst bij.
+    func arm() { before = last }
+
+    func update(_ spot: ScrollSpot) {
+        defer { last = spot }
+        guard let b = before else { return }
+        let grew = spot.height - b.height
+        guard grew > 50 else { return }
+        before = nil
+        // Is de scrollpositie meegeschoven (door SwiftUI), dan is de plek al goed.
+        guard abs(spot.offset - b.offset) < grew / 2 else { return }
+        #if os(iOS)
+        if let sv = scrollView { sv.contentOffset.y += grew }
+        #endif
+    }
+}
+
+#if os(iOS)
+/// Zoekt de UIScrollView waarin de lijst staat (voor InsertKeeper).
+private struct ScrollViewFinder: UIViewRepresentable {
+    let keeper: InsertKeeper
+    func makeUIView(context: Context) -> FinderView { FinderView(keeper: keeper) }
+    func updateUIView(_ view: FinderView, context: Context) {}
+
+    final class FinderView: UIView {
+        let keeper: InsertKeeper
+        init(keeper: InsertKeeper) { self.keeper = keeper; super.init(frame: .zero); isUserInteractionEnabled = false }
+        required init?(coder: NSCoder) { fatalError() }
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            var v = superview
+            while let current = v, !(current is UIScrollView) { v = current.superview }
+            if let sv = v as? UIScrollView { keeper.scrollView = sv }
+        }
+    }
+}
+#else
+private struct ScrollViewFinder: View {
+    let keeper: InsertKeeper
+    var body: some View { Color.clear }
+}
+#endif
+
+/// Houdt de ScrollViewReader-proxy vast (gewone klasse: bijwerken laat het scherm niet opnieuw opbouwen).
+@MainActor
+final class ProxyHolder {
+    private(set) var proxy: ScrollViewProxy?
+    func set(_ p: ScrollViewProxy) { proxy = p }
+}
+
+/// Pagina's die alvast worden opgehaald, op URL, zonder houdbaarheid: het toevoegen haalt ze eruit. Zo wordt een
+/// pagina nooit twee keer opgevraagd, ook niet als je eerst een tijd leest voordat je verder scrolt.
+@MainActor
+final class PagePrefetch {
+    var tasks: [String: Task<TopicPage?, Never>] = [:]
+    func take(_ url: String) -> Task<TopicPage?, Never>? { tasks.removeValue(forKey: url) }
 }
 
 /// Slaat de leesplek op, 0,8 s nadat het scrollen tot rust is gekomen (of meteen bij het verlaten), en alleen als
@@ -1269,6 +1443,8 @@ struct ReportView: View {
         sending = false
     }
 }
+
+
 
 
 
