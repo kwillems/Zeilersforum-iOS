@@ -61,6 +61,9 @@ struct TopicView: View {
     @State private var awayFromTop: Bool?
     /// Houdt de lijst na "Naar het einde" even onderaan, terwijl foto's nog binnenkomen.
     @State private var stayAtEndTask: Task<Void, Never>?
+    /// De pagina erboven die net niet opgehaald kon worden (geen verbinding): niet in een lus opnieuw proberen,
+    /// alleen bij een nieuwe veegbeweging of nadat een andere pagina wel binnenkwam (verversen klaar).
+    @State private var earlierFailed: Int?
     /// De volgende sprong (naar begin of einde) met een animatie, omdat hij kort is.
     @State private var animateScroll = false
 
@@ -227,7 +230,7 @@ struct TopicView: View {
             .onDisappear { saveTop() }
             // Scrol je zelf, dan niet meer onderaan vasthouden. En bovenaan de pagina erboven opnieuw proberen,
             // voor het geval het ophalen eerder mislukte (geen verbinding) of werd overgeslagen.
-            .onUserScroll { stopStayingAtEnd(); retryEarlier() }
+            .onUserScroll { stopStayingAtEnd(); retryEarlier(gesture: true) }
             // Ook opnieuw proberen zodra het laden of de sprong klaar is: werd het eerder overgeslagen terwijl je
             // al bovenaan stond, dan zat je anders vast bovenaan de geladen pagina (je moest eerst weer omlaag).
             .onChange(of: loading) { if !loading { retryEarlier() } }
@@ -499,6 +502,8 @@ struct TopicView: View {
         let blocks = p.posts.flatMap(\.blocks)
         Task.detached(priority: .userInitiated) { RichText.prepare(blocks) }
         pages[p.page] = p
+        // Er kwam een pagina binnen (bijv. verversen klaar): de pagina erboven mag dan weer geprobeerd worden.
+        earlierFailed = nil
         // De pagina met het eerste nieuwe bericht is binnen: vanaf dat bericht krijgen ze het label "Nieuw".
         if let n = newAt, n.page == p.page, newFrom == nil, let id = (p.posts.indices.contains(n.index) ? p.posts[n.index] : p.posts.last)?.id {
             newFrom = Int(id)
@@ -701,9 +706,10 @@ struct TopicView: View {
     }
 
     /// De pagina erboven opnieuw proberen als je bovenaan bent en er niets anders bezig is.
-    private func retryEarlier() {
+    private func retryEarlier(gesture: Bool = false) {
         guard let earlier = earlierPage, !pages.isEmpty, !loading, scrollTarget == nil, stayAtEndTask == nil,
               topIndex < 10 else { return }
+        if gesture { earlierFailed = nil } else if earlierFailed == earlier { return }
         // Even wachten: na een sprong staat de scrollpositie (topId) pas daarna goed.
         Task {
             try? await Task.sleep(nanoseconds: 150_000_000)
@@ -719,6 +725,8 @@ struct TopicView: View {
         // Na een sprong (naar het einde) ben je misschien niet meer bovenaan; dan pas laden als je weer omhoog scrolt.
         guard !Task.isCancelled, topIndex < 10, pages[page] == nil, earlierPage == page else { return }
         await load(page: page, scrollToFirst: false)
+        // Mislukt: onthouden, zodat het einde van dit laden niet meteen weer een poging start.
+        if pages[page] == nil { earlierFailed = page; return }
         // Het bericht dat bovenaan stond, daar laten staan (bovenaan gescrold: het eerste oude bericht).
         let oldFirst = rows.first { $0.page != page }?.post.id
         let anchor = (topId == nil || topId == Self.headerId || topId == Self.earlierId) ? oldFirst : topId
