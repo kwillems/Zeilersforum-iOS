@@ -64,8 +64,15 @@ struct TopicView: View {
     /// De pagina erboven die net niet opgehaald kon worden (geen verbinding): niet in een lus opnieuw proberen,
     /// alleen bij een nieuwe veegbeweging of nadat een andere pagina wel binnenkwam (verversen klaar).
     @State private var earlierFailed: Int?
+    /// De pagina erboven die nu geladen wordt (of daarop wacht): niet nog eens starten.
+    @State private var earlierPending: Int?
     /// De volgende sprong (naar begin of einde) met een animatie, omdat hij kort is.
     @State private var animateScroll = false
+    /// Een springknop wacht op het forum (de pagina aan het begin of einde moet nog worden opgehaald).
+    @State private var jumping: JumpTarget?
+    enum JumpTarget { case top, end }
+    /// Telt mee bij elke veegbeweging: een bijsturing na een sprong gaat niet door als je intussen zelf scrolt.
+    @State private var userScrolls = 0
 
     private static let headerId = "kop"
     private static let earlierId = "eerder"
@@ -209,7 +216,10 @@ struct TopicView: View {
                             .padding()
                             .task(id: p) {
                                 // Ruim van tevoren: zodra dit onderaan in beeld komt, de volgende pagina laden.
-                                while loading { try? await Task.sleep(nanoseconds: 100_000_000) }
+                                while loading {
+                                    if Task.isCancelled { return }
+                                    try? await Task.sleep(nanoseconds: 100_000_000)
+                                }
                                 await load(page: p, scrollToFirst: false)
                             }
                     } else if !pages.isEmpty {
@@ -230,7 +240,7 @@ struct TopicView: View {
             .onDisappear { saveTop() }
             // Scrol je zelf, dan niet meer onderaan vasthouden. En bovenaan de pagina erboven opnieuw proberen,
             // voor het geval het ophalen eerder mislukte (geen verbinding) of werd overgeslagen.
-            .onUserScroll { stopStayingAtEnd(); retryEarlier(gesture: true) }
+            .onUserScroll { userScrolls += 1; stopStayingAtEnd(); retryEarlier(gesture: true) }
             // Ook opnieuw proberen zodra het laden of de sprong klaar is: werd het eerder overgeslagen terwijl je
             // al bovenaan stond, dan zat je anders vast bovenaan de geladen pagina (je moest eerst weer omlaag).
             .onChange(of: loading) { if !loading { retryEarlier() } }
@@ -240,6 +250,12 @@ struct TopicView: View {
                 guard let t = scrollTarget else { return }
                 let animated = animateScroll
                 animateScroll = false
+                // Ook het onthouden bovenste bericht meteen op de nieuwe plek zetten. Na een sprong met de knoppen werkt
+                // de lijst dat niet altijd zelf bij; stond er nog een oud bericht, dan zette de lijst je daar weer neer
+                // zodra dat bericht terug in beeld kwam (de sprong naar boven eindigde dan halverwege).
+                if t == Self.footerId { topId = nil }
+                else if t == Self.headerId || isTopicStart(t) { topId = Self.headerId }
+                else { topId = t }
                 // Even wachten tot de lijst is opgebouwd.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                     withAnimation(animated ? .default : nil) {
@@ -250,6 +266,15 @@ struct TopicView: View {
                             // (zoals in de Android-app). Anders verdwijnt die kop onder de titelbalk. Bij het eerste bericht
                             // van een latere pagina niet: dan zou het laadregeltje van de pagina erboven in beeld komen.
                             proxy.scrollTo(Self.headerId, anchor: .topLeading)
+                            // De hoogtes van de berichten onderweg zijn geschat (ze worden pas gemeten als ze in beeld
+                            // komen), dus kom je soms een stuk te laag uit, vooral na een animatie. Daarom twee keer
+                            // bijsturen, na afloop van een eventuele animatie, zolang je niet zelf scrolt.
+                            let scrolls = userScrolls
+                            for delay in animated ? [0.5, 1.0] : [0.3, 0.7] {
+                                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                                    if userScrolls == scrolls { proxy.scrollTo(Self.headerId, anchor: .topLeading) }
+                                }
+                            }
                         } else {
                             proxy.scrollTo(t, anchor: .topLeading)
                         }
@@ -318,10 +343,16 @@ struct TopicView: View {
         .overlay(alignment: .bottomLeading) {
             // Niet tegelijk met een melding onderaan: die zou eroverheen vallen.
             if !pages.isEmpty && (showTop || showEnd) && banner == nil {
+                // Elke knop op een vaste plek: verdwijnt de ene, dan schuift de andere niet op. Anders tikte je
+                // net op het moment dat een knop verdween op de verkeerde.
                 VStack(spacing: 8) {
-                    if showTop { jumpButton("chevron.up", "Naar het begin", action: goToTop) }
-                    if showEnd { jumpButton("chevron.down", "Naar het einde", action: goToEnd) }
+                    jumpButton("chevron.up", "Naar het begin", busy: jumping == .top, action: goToTop)
+                        .opacity(showTop ? 1 : 0).allowsHitTesting(showTop).accessibilityHidden(!showTop)
+                    jumpButton("chevron.down", "Naar het einde", busy: jumping == .end, action: goToEnd)
+                        .opacity(showEnd ? 1 : 0).allowsHitTesting(showEnd).accessibilityHidden(!showEnd)
                 }
+                .animation(.easeOut(duration: 0.15), value: showTop)
+                .animation(.easeOut(duration: 0.15), value: showEnd)
                 .padding(.leading).padding(.bottom, 8)
             }
         }
@@ -358,17 +389,32 @@ struct TopicView: View {
     /// Plek van het bericht bovenaan het scherm in de lijst (0 = bovenaan).
     private var topIndex: Int {
         guard let topId, topId != Self.headerId, topId != Self.earlierId else { return 0 }
-        return rows.firstIndex { $0.post.id == topId } ?? 0
+        // Een bericht van vóór een sprong (dat niet meer in de lijst staat) zegt niets over waar je bent. Als 0
+        // geteld liet het de app pagina na pagina erboven laden, en daarna naar dat oude bericht springen.
+        return rows.firstIndex { $0.post.id == topId } ?? Int.max
     }
 
     /// Knop naar het begin: zodra je niet helemaal bovenaan bent, of als het begin van het onderwerp nog niet geladen is.
-    private var showTop: Bool { earlierPage != nil || (awayFromTop ?? (topIndex > 0)) }
+    private var showTop: Bool { jumping != .end && (earlierPage != nil || (awayFromTop ?? (topIndex > 0))) }
     /// Knop naar het einde: zolang je daar nog niet bent (of het einde nog niet geladen is).
-    private var showEnd: Bool { laterPage != nil || !footerVisible }
+    private var showEnd: Bool { jumping != .top && (laterPage != nil || !footerVisible) }
 
-    private func jumpButton(_ icon: String, _ label: String, action: @escaping () -> Void) -> some View {
+    /// Dicht bij de bovenkant van wat geladen is (dan de pagina erboven laden)? Staat het bericht bovenaan nog op de
+    /// kop van het onderwerp, dan zegt dat weinig: na een sprong naar het einde wordt het niet altijd bijgewerkt.
+    /// Dan telt de echte scrollpositie. Anders laadde de app na "naar het einde" (een korte laatste pagina) de
+    /// pagina's ervoor, en zette je daarna terug bij het eerste bericht.
+    private var nearTop: Bool {
+        let atHead = topId == nil || topId == Self.headerId || topId == Self.earlierId
+        if atHead { return awayFromTop != true }
+        return topIndex < 10
+    }
+
+    private func jumpButton(_ icon: String, _ label: String, busy: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: icon)
+            // Moet de pagina nog van het forum komen, dan een wieltje: anders lijkt de knop niets te doen.
+            Group {
+                if busy { ProgressView() } else { Image(systemName: icon) }
+            }
                 .font(.body.weight(.semibold))
                 .frame(width: 44, height: 44)
                 .background(.regularMaterial, in: Circle())
@@ -376,6 +422,7 @@ struct TopicView: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(ZfColor.zfBlue)
+        .disabled(jumping != nil)
         .accessibilityLabel(label)
     }
 
@@ -383,23 +430,35 @@ struct TopicView: View {
     private func goToTop() {
         stopStayingAtEnd()
         if earlierPage == nil {
-            // Het begin is al geladen: erheen scrollen (bij een lange weg in één keer).
-            animateScroll = topIndex <= 30
+            // Het begin is al geladen. Dichtbij: erheen scrollen. Ver weg (bijv. vanaf de laatste post): alleen de
+            // eerste pagina laten staan. Scrollen over honderden nog niet gemeten berichten (hun hoogte is geschat)
+            // eindigde anders ergens halverwege. De rest komt weer vanzelf bij als je verder scrolt.
+            let far = topIndex > 30
+            if far, pages.count > 1, let first = rows.first?.page, let p = pages[first] { pages = [first: p]; topId = nil }
+            animateScroll = !far
             scrollTarget = Self.headerId
         } else {
-            Task { if order == .oldestFirst { await jump(to: 1) } else { await jump(to: 0, newest: true) } }
+            jumping = .top
+            Task {
+                if order == .oldestFirst { await jump(to: 1) } else { await jump(to: 0, newest: true) }
+                jumping = nil
+            }
         }
     }
 
     /// Naar het einde van het onderwerp: bij oud → nieuw het nieuwste bericht, bij nieuw → oud het oudste.
     private func goToEnd() {
         if laterPage == nil {
-            // Het einde is al geladen: erheen scrollen (bij een lange weg in één keer).
-            animateScroll = rows.count - topIndex <= 30
+            // Het einde is al geladen. Ver weg: alleen de laatste pagina laten staan (zie goToTop).
+            let index = topIndex
+            let far = index == Int.max || rows.count - index > 30
+            if far, pages.count > 1, let last = rows.last?.page, let p = pages[last] { pages = [last: p]; topId = nil }
+            animateScroll = !far
             scrollTarget = Self.footerId
             stayAtEnd()
         } else {
-            Task { await jumpToEnd() }
+            jumping = .end
+            Task { await jumpToEnd(); jumping = nil }
         }
     }
 
@@ -409,7 +468,7 @@ struct TopicView: View {
         let endPage = order == .oldestFirst ? totalPages : 1
         do {
             let p = try await app.client.topicPage(ForumParser.pageUrl(baseUrl, page: endPage, perPage: perPage))
-            pages = [:]
+            pages = [:]; topId = nil
             apply(p)
             markRead(p)
             scrollTarget = Self.footerId
@@ -574,7 +633,7 @@ struct TopicView: View {
             let client = app.client
             let u = plan.pageUrl
             let p = try await Task { try await client.topicPage(u) }.value
-            pages = [:]
+            pages = [:]; topId = nil
             newAt = plan.newAt
             apply(p)
             markRead(p)
@@ -660,10 +719,10 @@ struct TopicView: View {
                 let first = try await app.client.topicPage(baseUrl)
                 markRead(first)
                 target = first.totalPages
-                if target <= 1 { pages = [:]; apply(first); scrollTarget = (order == .oldestFirst ? first.posts.last : first.posts.last)?.id; return }
+                if target <= 1 { pages = [:]; topId = nil; apply(first); scrollTarget = (order == .oldestFirst ? first.posts.last : first.posts.last)?.id; return }
             }
             let p = try await app.client.topicPage(ForumParser.pageUrl(baseUrl, page: target, perPage: perPage))
-            pages = [:]
+            pages = [:]; topId = nil
             apply(p)
             markRead(p)
             // Oud → nieuw: naar het laatste bericht van de pagina; nieuw → oud staat het nieuwste al bovenaan.
@@ -687,7 +746,7 @@ struct TopicView: View {
         if let posted = await app.client.takePosted(baseUrl) {
             // Sluit de pagina aan bij wat er staat, of begin opnieuw bij die pagina.
             let adjacent = pages.isEmpty || pages[posted.page.page] != nil || pages[posted.page.page - 1] != nil || pages[posted.page.page + 1] != nil
-            if !adjacent { pages = [:] }
+            if !adjacent { pages = [:]; topId = nil }
             apply(posted.page)
             scrollTarget = posted.focusPost
             if let f = posted.focusPost { highlight = Highlight(post: f, label: "Jouw bericht") }
@@ -708,7 +767,7 @@ struct TopicView: View {
     /// De pagina erboven opnieuw proberen als je bovenaan bent en er niets anders bezig is.
     private func retryEarlier(gesture: Bool = false) {
         guard let earlier = earlierPage, !pages.isEmpty, !loading, scrollTarget == nil, stayAtEndTask == nil,
-              topIndex < 10 else { return }
+              nearTop else { return }
         if gesture { earlierFailed = nil } else if earlierFailed == earlier { return }
         // Even wachten: na een sprong staat de scrollpositie (topId) pas daarna goed.
         Task {
@@ -719,17 +778,26 @@ struct TopicView: View {
 
     /// De pagina boven de getoonde laden (omhoog scrollen), zonder dat wat je leest verspringt.
     private func loadEarlier(_ page: Int) async {
+        guard earlierPending != page else { return }
+        earlierPending = page
+        defer { if earlierPending == page { earlierPending = nil } }
         // Eerst het openen afmaken (springen naar waar je was, of onderaan blijven na "Naar het einde"),
         // anders laadt dit al voordat je iets doet.
-        while loading || scrollTarget != nil || stayAtEndTask != nil { try? await Task.sleep(nanoseconds: 100_000_000) }
+        // Afgebroken (bijv. het laadregeltje ging uit beeld)? Dan meteen stoppen: Task.sleep wacht dan niet meer,
+        // en dit lusje zou de app tot seconden lang volledig bezighouden.
+        while loading || scrollTarget != nil || stayAtEndTask != nil {
+            if Task.isCancelled { return }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
         // Na een sprong (naar het einde) ben je misschien niet meer bovenaan; dan pas laden als je weer omhoog scrolt.
-        guard !Task.isCancelled, topIndex < 10, pages[page] == nil, earlierPage == page else { return }
+        guard !Task.isCancelled, nearTop, pages[page] == nil, earlierPage == page else { return }
         await load(page: page, scrollToFirst: false)
         // Mislukt: onthouden, zodat het einde van dit laden niet meteen weer een poging start.
         if pages[page] == nil { earlierFailed = page; return }
         // Het bericht dat bovenaan stond, daar laten staan (bovenaan gescrold: het eerste oude bericht).
         let oldFirst = rows.first { $0.page != page }?.post.id
-        let anchor = (topId == nil || topId == Self.headerId || topId == Self.earlierId) ? oldFirst : topId
+        let atTop = topId == nil || topId == Self.headerId || topId == Self.earlierId
+        let anchor = atTop ? oldFirst : (rows.contains { $0.post.id == topId } ? topId : nil)
         if let anchor {
             topId = anchor
             DispatchQueue.main.async { topId = anchor }
@@ -1188,3 +1256,6 @@ struct ReportView: View {
         sending = false
     }
 }
+
+
+

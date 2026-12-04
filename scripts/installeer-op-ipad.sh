@@ -49,11 +49,13 @@ echo "Toestel: $NAME ($UDID), team $TEAM"
 [ -d Zeilersforum.xcodeproj ] || xcodegen
 
 echo "Bouwen…"
-xcodebuild -project Zeilersforum.xcodeproj -scheme Zeilersforum \
+# Release: geoptimaliseerd. Een Debug-versie scrolt merkbaar minder vlot, en het lezen van de pagina's
+# (SwiftSoup) is daarin vele malen trager.
+xcodebuild -project Zeilersforum.xcodeproj -scheme Zeilersforum -configuration Release \
   -destination "id=$UDID" -derivedDataPath build/DerivedData \
   -allowProvisioningUpdates DEVELOPMENT_TEAM="$TEAM" -quiet build
 
-APP=build/DerivedData/Build/Products/Debug-iphoneos/Zeilersforum.app
+APP=build/DerivedData/Build/Products/Release-iphoneos/Zeilersforum.app
 echo "Installeren…"
 xcrun devicectl device install app --device "$UDID" "$APP" >/dev/null
 
