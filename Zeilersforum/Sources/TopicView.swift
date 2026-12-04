@@ -760,8 +760,18 @@ struct TopicView: View {
     private func loadAheadUp(from postId: String) {
         guard let earlier = earlierPage else { return }
         let all = rows
-        guard let i = all.firstIndex(where: { $0.post.id == postId }), i < 10 else { return }
+        guard let i = all.firstIndex(where: { $0.post.id == postId }) else { return }
+        // Het forum doet er een paar seconden over; zo ver van tevoren al ophalen dat de pagina klaarligt
+        // als hij bij 10 berichten van de bovenkant wordt toegevoegd (anders zag je bovenaan het wieltje).
+        if i < 25 { prefetch(page: earlier) }
+        guard i < 10 else { return }
         Task { await loadEarlier(earlier) }
+    }
+
+    /// Een pagina alvast op de achtergrond ophalen (nog niet tonen); het laden daarna pakt hem meteen.
+    private func prefetch(page: Int) {
+        guard pages[page] == nil else { return }
+        app.client.prefetchTopicPage(ForumParser.pageUrl(baseUrl, page: page, perPage: perPage))
     }
 
     /// De pagina erboven opnieuw proberen als je bovenaan bent en er niets anders bezig is.
@@ -807,9 +817,12 @@ struct TopicView: View {
     /// Zoals in de Android-app: de volgende pagina al laden als je nog 10 berichten van het einde bent,
     /// zodat het scrollen doorloopt in plaats van onderaan op de pagina te wachten.
     private func loadAhead(from postId: String) {
-        guard let next = laterPage, !loading else { return }
+        guard let next = laterPage else { return }
         let all = rows
-        guard let i = all.firstIndex(where: { $0.post.id == postId }), i >= all.count - 10 else { return }
+        guard let i = all.firstIndex(where: { $0.post.id == postId }) else { return }
+        // Net als omhoog: ruim van tevoren ophalen, pas bij 10 berichten van het einde toevoegen.
+        if i >= all.count - 25 { prefetch(page: next) }
+        guard i >= all.count - 10, !loading else { return }
         Task { await load(page: next, scrollToFirst: false) }
     }
 
@@ -1256,6 +1269,7 @@ struct ReportView: View {
         sending = false
     }
 }
+
 
 
 
