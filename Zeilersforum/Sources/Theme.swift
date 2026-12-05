@@ -152,14 +152,14 @@ extension Color {
     static let onVolt = Color(red: 0x11 / 255, green: 0x11 / 255, blue: 0x11 / 255)
 }
 
-/// De twee gestileerde zeilen uit het logo van het forum (zelfde paden als art/iconen, in een vlak van 108 × 108).
+/// De twee zeilen uit het logo van het forum (zelfde paden als art/iconen en de Android-app, in een vlak van 108 × 108).
 struct SailsShape: Shape {
     private static let paths = [
-        "M75,16.5 C55,30 42,60 40.3,97.5 L70.3,76 Q60,48 75,16.5 Z",
-        "M96.5,10.3 Q70,42 82.5,78 L46,102 Q72,95 94.7,85 Q86,50 96.5,10.3 Z",
+        "M70.13,74.99 C47.71,31.93 77.64,16.09 77.64,16.09 C77.64,16.09 24.34,32.57 42.25,97.93 C52.22,83.85 70.41,75.52 70.13,74.99 Z",
+        "M96.11,84.96 C72.02,38.78 97.43,10 97.43,10 C97.43,10 51.82,25.32 82.92,77.94 C83.22,78.44 53.5,89.34 46.25,102 C70.13,87.65 96.66,85.42 96.11,84.96 Z",
     ]
-    /// Het deel van het vlak waar de zeilen staan (zonder de lege rand).
-    private static let bounds = CGRect(x: 38, y: 8, width: 61, height: 96)
+    /// Het deel van het vlak waar de zeilen staan (zonder de lege rand): de zeilen lopen van 38,6 tot 97,4 en van 10 tot 102.
+    private static let bounds = CGRect(x: 36.5, y: 8, width: 63, height: 96)
 
     func path(in rect: CGRect) -> Path {
         let b = Self.bounds
