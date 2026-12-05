@@ -391,6 +391,14 @@ section("Adressen") { _ in
     check(ForumParser.isTopicUrl("http://www.zeilersforum.nl/index.php/forum-hoofdmenu-37/82-algemene/611296-winterklaar-maken?start=25#123"), "onderwerp herkend")
     check(!ForumParser.isTopicUrl(categoryUrl), "categorie is geen onderwerp")
     check(ForumParser.baseTopicUrl("https://z.nl/a/1-b?start=25#9") == "https://z.nl/a/1-b", "basisadres")
+    // Met nieuwe berichten linken de lijsten naar ".../unread"; dat hoort niet bij het basisadres (gelijk aan de Android-test).
+    let topic = "https://zeilersforum.nl/index.php/forum-hoofdmenu-37/solozeilen/610924-golden-globe-race-2026-start-6-september"
+    check(ForumParser.baseTopicUrl("\(topic)/unread") == topic, "basisadres zonder /unread: \(ForumParser.baseTopicUrl("\(topic)/unread"))")
+    check(ForumParser.baseTopicUrl("\(topic)/unread#1712097") == topic, "basisadres zonder /unread en anker")
+    check(ForumParser.baseTopicUrl("\(topic)?start=125#1712097") == topic, "basisadres zonder start en anker")
+    check(ForumParser.baseTopicUrl("\(topic)/") == topic, "basisadres zonder / aan het eind")
+    let page5 = ForumParser.pageUrl(ForumParser.baseTopicUrl("\(topic)/unread"), page: 5, perPage: 25)
+    check(page5 == "\(topic)?start=100", "pagina 5: \(page5)")
     check(searchUrl.contains("searchdate=365") && searchUrl.contains("query=fok"), "zoekadres: \(searchUrl)")
     check(ForumClient.searchUrl(query: "c++", titleOnly: true, user: "", page: 2, period: .all).contains("query=c%2B%2B"), "plus gecodeerd")
 }

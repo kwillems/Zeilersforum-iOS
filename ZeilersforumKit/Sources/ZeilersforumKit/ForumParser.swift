@@ -743,8 +743,16 @@ public enum ForumParser {
         regex(#"/(\d+)-[^/?#]*"#).lastGroup(1, in: url) ?? url
     }
 
-    /// Haalt ?start= en #anker weg.
-    public static func baseTopicUrl(_ url: String) -> String { url.before("#").before("?") }
+    /// Basisadres van een onderwerp: zonder ?start=, #anker en "/unread" aan het eind. Met nieuwe berichten linken de
+    /// onderwerplijsten van het forum naar ".../unread"; die pagina negeert ?start= en geeft altijd de pagina met het
+    /// eerste ongelezen bericht. Bleef dat in het basisadres staan, dan kwam bij het laden van de pagina erboven steeds
+    /// dezelfde pagina terug en kon je niet verder omhoog scrollen. Gelijk aan baseTopicUrl in de Android-app.
+    public static func baseTopicUrl(_ url: String) -> String {
+        var base = url.before("#").before("?")
+        if base.hasSuffix("/") { base.removeLast() }
+        if base.hasSuffix("/unread") { base.removeLast("/unread".count) }
+        return base
+    }
 
     public static func startOf(_ url: String) -> Int { startRe.group(1, in: url).flatMap(Int.init) ?? 0 }
 
