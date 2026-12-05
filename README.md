@@ -35,7 +35,7 @@ App voor [zeilersforum.nl](https://zeilersforum.nl) op iPhone en iPad. De Androi
   - **Classic** (standaard): de huisstijl van de site, met blauwe kopbalk en zeillogo, grijze kopjes, titels in het forumblauw op witte rijen en vastgezette onderwerpen lichtgeel. Links in elke rij staat het aantal reacties zoals de site het toont (bijv. "10.1K"), rechts het aantal keer bekeken
   - **Clean**: rustig, met losse kaarten en een zacht blauwpaars accent
   - **Lime**: tegels op gebroken wit of diep zwart (op de iPad rechtop 2 naast elkaar, liggend 3), een tegel met nieuwe berichten zachtgeel met groot "+N", limoengeel accent, een zwevende menubalk, en bovenaan Recent een begroeting met "Nieuw in jouw onderwerpen", privéberichten en Mijn onderwerpen
-- Instelbaar app-icoon (twaalf varianten met de twee zeilen, dezelfde als op Android): Instellingen → Uiterlijk → App-icoon
+- Instelbaar app-icoon (twaalf varianten met de twee zeilen, dezelfde als op Android; standaard Klassiek): Instellingen → Uiterlijk → App-icoon
 - Instellingen in vier groepen: Uiterlijk, Lezen, Schrijven, en Account en app
 - iPad: een leeskolom van ongeveer 66 tekens per regel met een grotere letter; liggend een bredere kolom en een nog iets grotere letter
 

@@ -4,7 +4,7 @@
 #  - Assets.xcassets/AppIcon[-<SLEUTEL>].appiconset  (1024 px, zonder doorzichtigheid)
 #  - Assets.xcassets/Icoon-<SLEUTEL>.imageset         (voorbeeld in Instellingen)
 # Android snijdt het icoon bij tot het middelste deel (72 van 108); dat doet dit script ook.
-# "e" (Ballon) is het standaardicoon.
+# "a" (Klassiek) is het standaardicoon, zoals in de Android-app.
 set -e
 cd "$(dirname "$0")/.."
 A=Zeilersforum/Resources/Assets.xcassets
@@ -17,7 +17,7 @@ for svg in art/iconen/icoon-*.svg; do
   sips -c 683 683 "$png" --out "$TMP/crop.png" >/dev/null
   sips -z 1024 1024 "$TMP/crop.png" --out "$TMP/big.png" >/dev/null
   sips -s format jpeg -s formatOptions 100 "$TMP/big.png" --out "$TMP/flat.jpg" >/dev/null
-  if [ "$key" = "E" ]; then set_name=AppIcon; else set_name="AppIcon-$key"; fi
+  if [ "$key" = "A" ]; then set_name=AppIcon; else set_name="AppIcon-$key"; fi
   mkdir -p "$A/$set_name.appiconset" "$A/Icoon-$key.imageset"
   sips -s format png "$TMP/flat.jpg" --out "$A/$set_name.appiconset/AppIcon.png" >/dev/null
   cat > "$A/$set_name.appiconset/Contents.json" <<JSON

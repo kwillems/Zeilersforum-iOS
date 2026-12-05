@@ -477,10 +477,10 @@ struct IgnoredUsersView: View {
     }
 }
 
-/// Het app-icoon kiezen (dezelfde twaalf varianten als in de Android-app; "Ballon" is standaard).
+/// Het app-icoon kiezen (dezelfde twaalf varianten als in de Android-app; "Klassiek" is standaard en staat bovenaan).
 /// De iconen worden gemaakt met scripts/maak-iconen.sh.
 enum AppIconChoice: String, CaseIterable, Identifiable {
-    case e = "E", ab = "AB", db = "DB", a = "A", b = "B", c = "C", d = "D", f = "F", n = "N", r = "R", o = "O", m = "M"
+    case a = "A", e = "E", ab = "AB", db = "DB", b = "B", c = "C", d = "D", f = "F", n = "N", r = "R", o = "O", m = "M"
     var id: String { rawValue }
 
     var label: String {
@@ -501,12 +501,12 @@ enum AppIconChoice: String, CaseIterable, Identifiable {
     }
 
     /// Naam van het alternatieve icoon voor iOS; nil = het standaardicoon.
-    var iconName: String? { self == .e ? nil : "AppIcon-\(rawValue)" }
+    var iconName: String? { self == .a ? nil : "AppIcon-\(rawValue)" }
     var preview: String { "Icoon-\(rawValue)" }
 }
 
 struct AppIconPicker: View {
-    @State private var current = AppIconChoice.e
+    @State private var current = AppIconChoice.a
     @State private var error: String?
 
     var body: some View {
@@ -544,9 +544,9 @@ struct AppIconPicker: View {
     private func currentIcon() -> AppIconChoice {
         #if os(iOS)
         let name = UIApplication.shared.alternateIconName
-        return AppIconChoice.allCases.first { $0.iconName == name } ?? .e
+        return AppIconChoice.allCases.first { $0.iconName == name } ?? .a
         #else
-        return .e
+        return .a
         #endif
     }
 
