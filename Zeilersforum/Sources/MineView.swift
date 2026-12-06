@@ -128,8 +128,8 @@ struct LoginView: View {
 
     /// Akkoord met de regels (richtlijn 1.2 van Apple: geen ruimte voor ongepaste inhoud), met links naar de pagina's.
     private static let agreement: AttributedString = {
-        let md = "Door in te loggen ga je akkoord met de [forumregels](\(ForumLinks.rules.absoluteString)) "
-            + "en de [normen voor kindveiligheid](\(ForumLinks.childSafety.absoluteString)). "
+        let md = "Door in te loggen ga je akkoord met de [forumregels\u{00A0}↗](\(ForumLinks.rules.absoluteString)) "
+            + "en de [normen voor kindveiligheid\u{00A0}↗](\(ForumLinks.childSafety.absoluteString)). "
             + "Beledigingen, intimidatie, porno en misbruik van kinderen worden niet getolereerd: zulke berichten worden "
             + "verwijderd, en het account kan worden geblokkeerd. Het forum richt zich op zeilers van 18 jaar en ouder."
         return (try? AttributedString(markdown: md)) ?? AttributedString(md)
@@ -160,7 +160,7 @@ struct LoginView: View {
                     Text(Self.agreement)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                    Link("Nog geen account? Registreer op zeilersforum.nl",
+                    Link("Nog geen account? Registreer op zeilersforum.nl\u{00A0}↗",
                          destination: URL(string: "https://zeilersforum.nl/index.php/cb-registration")!)
                         .font(.footnote)
                 }
