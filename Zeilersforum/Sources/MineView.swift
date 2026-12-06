@@ -131,7 +131,7 @@ struct LoginView: View {
         let md = "Door in te loggen ga je akkoord met de [forumregels](\(ForumLinks.rules.absoluteString)) "
             + "en de [normen voor kindveiligheid](\(ForumLinks.childSafety.absoluteString)). "
             + "Beledigingen, intimidatie, porno en misbruik van kinderen worden niet getolereerd: zulke berichten worden "
-            + "verwijderd, en het account kan worden geblokkeerd. Het forum is voor zeilers van 18 jaar en ouder."
+            + "verwijderd, en het account kan worden geblokkeerd. Het forum richt zich op zeilers van 18 jaar en ouder."
         return (try? AttributedString(markdown: md)) ?? AttributedString(md)
     }()
 
@@ -377,7 +377,7 @@ struct SettingsView: View {
                                 systemImage: "lock.shield", url: ForumLinks.privacy)
                     SettingLink(title: "Contact met de beheerders", subtitle: ForumLinks.contactEmail,
                                 systemImage: "envelope", url: ForumLinks.mail(subject: "Zeilersforum-app"))
-                    SettingHint("Het forum en de app zijn van de vereniging Zeilersforum.nl, en bedoeld voor zeilers van 18 jaar en ouder. Ongepaste berichten meld je via ⋯ bij een bericht.")
+                    SettingHint("Het forum en de app zijn van de vereniging Zeilersforum.nl, en richten zich op zeilers van 18 jaar en ouder. Ongepaste berichten meld je via ⋯ bij een bericht.")
                 }
             }
             .padding(.bottom, 24)
