@@ -653,47 +653,82 @@ struct TopicView: View {
     /// Meteen op de goede plek tekenen (via de scrollpositie), in plaats van eerst bovenaan en dan te springen.
     private func placeAt(_ id: String) { topId = isTopicStart(id) ? Self.headerId : id }
 
-    /// Een onderwerp openen volgens [plan]: eerst de bewaarde versie van die pagina (meteen te zien),
-    /// dan de nieuwe, en daarna naar het juiste bericht.
+    /// Waar een onderwerp opent: bij een bericht (met het labeltje bij het oplichten), of bovenaan (post nil).
+    struct OpenTarget: Equatable {
+        var post: String?
+        var label: String?
+    }
+
+    /// Waar [plan] uitkomt op pagina [p]. Bij een bewaarde versie ([cached]) alleen als die het zeker weet: staat het
+    /// bericht er niet in (zoals het eerste nieuwe bericht, dat er bij je vorige bezoek nog niet was), dan nil.
+    static func target(_ plan: OpenPlan, in p: TopicPage, cached: Bool) -> OpenTarget? {
+        let has = { (id: String) in p.posts.contains { $0.id == id } }
+        let at = { (i: Int) -> String? in p.posts.indices.contains(i) ? p.posts[i].id : (cached ? nil : p.posts.last?.id) }
+        switch plan.focus {
+        case .none:
+            return OpenTarget()
+        case .newest:
+            return OpenTarget(post: p.posts.last?.id)
+        case .post(let id):
+            if cached && !has(id) { return nil }
+            return OpenTarget(post: id, label: has(id) ? plan.label : nil)
+        case .index(let i):
+            guard let id = at(i) else { return nil }
+            return OpenTarget(post: id, label: plan.label)
+        case .earliest(let post, let i):
+            if let firstNew = at(i), (Int(firstNew) ?? 0) < (Int(post) ?? 0) || !has(post) {
+                return OpenTarget(post: firstNew, label: "Eerste nieuwe")
+            }
+            // Het eerste nieuwe bericht staat nog niet in de bewaarde versie: dan komt je leesplek eerst
+            // (nieuwe berichten zijn van na je vorige bezoek).
+            if has(post) { return OpenTarget(post: post, label: plan.label) }
+            return cached ? nil : OpenTarget(post: post)
+        }
+    }
+
+    /// Een onderwerp openen volgens [plan]. Staat het bericht waar je heen gaat in de bewaarde versie van die pagina,
+    /// dan die meteen, al op die plek; de nieuwe versie werkt de berichten daarna alleen bij, zonder opnieuw te springen
+    /// (zoals in de Android-app). Anders wachten op de nieuwe versie en dan meteen op de goede plek beginnen.
+    /// Eerst bovenaan de bewaarde versie staan en dan springen zodra de nieuwe binnen was, liet het bericht bij het
+    /// openen steeds verspringen.
     private func open(_ plan: OpenPlan) async {
-        if pages.isEmpty, let c = await app.client.cachedTopicPage(plan.pageUrl) { apply(c, fresh: false) }
+        var shown: (page: Int, target: OpenTarget)?
+        if pages.isEmpty, let c = await app.client.cachedTopicPage(plan.pageUrl),
+           let t = Self.target(plan, in: c, cached: true) {
+            apply(c, fresh: false)
+            go(to: t, in: c)
+            shown = (c.page, t)
+        }
         loading = true
         defer { loading = false }
         do {
             let client = app.client
             let u = plan.pageUrl
             let p = try await Task { try await client.topicPage(u) }.value
-            pages = [:]; topId = nil
+            let t = Self.target(plan, in: p, cached: false) ?? OpenTarget()
             newAt = plan.newAt
-            apply(p)
+            if let shown, shown.page == p.page, shown.target.post == t.post {
+                // Je staat al op de goede plek (of scrolde intussen zelf verder): alleen bijwerken.
+                apply(p)
+            } else {
+                pages = [:]; topId = nil
+                apply(p)
+                go(to: t, in: p)
+            }
             markRead(p)
-            let focus: String?
-            switch plan.focus {
-            case .none: focus = nil
-            case .post(let id): focus = id
-            case .index(let i): focus = (p.posts.indices.contains(i) ? p.posts[i] : p.posts.last)?.id
-            case .newest: focus = p.posts.last?.id
-            case .earliest(let post, let i):
-                let firstNew = (p.posts.indices.contains(i) ? p.posts[i] : p.posts.last)?.id
-                if let firstNew, (Int(firstNew) ?? 0) < (Int(post) ?? 0) || !p.posts.contains(where: { $0.id == post }) {
-                    focus = firstNew
-                    if let f = focus { highlight = Highlight(post: f, label: "Eerste nieuwe") }
-                } else {
-                    focus = post
-                }
-            }
-            if let focus {
-                placeAt(focus)
-                scrollTarget = focus
-                if highlight?.post != focus, let label = plan.label, p.posts.contains(where: { $0.id == focus }) {
-                    highlight = Highlight(post: focus, label: label)
-                }
-            }
             error = nil
         } catch {
             guard !isCancellation(error) else { return }
             if pages.isEmpty { self.error = describe(error) } else { actionError = describe(error) }
         }
+    }
+
+    /// Naar het bericht van [t] gaan, met oplichten en labeltje; zonder bericht bovenaan blijven.
+    private func go(to t: OpenTarget, in p: TopicPage) {
+        guard let id = t.post else { return }
+        placeAt(id)
+        scrollTarget = id
+        if let label = t.label, p.posts.contains(where: { $0.id == id }) { highlight = Highlight(post: id, label: label) }
     }
 
     /// Als lid geopend: het forum telt de berichten nu als gelezen, dus de lijsten laten "N nieuw" weg.
