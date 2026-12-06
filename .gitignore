@@ -12,3 +12,6 @@ ZeilersforumKit/Sources/AppCheck/
 
 # Het Xcode-project wordt gemaakt met `xcodegen` uit project.yml
 Zeilersforum.xcodeproj/
+
+# Screenshots van de iPad (bij "screen"), niet in versiebeheer
+screenshots/

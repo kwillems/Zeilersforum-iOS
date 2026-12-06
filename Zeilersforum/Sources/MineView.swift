@@ -329,7 +329,7 @@ struct SettingsView: View {
                         .buttonStyle(.plain)
                     } else {
                         SettingRowLabel(title: "Genegeerde leden",
-                                        subtitle: "Negeer iemand via ⋯ bij een bericht. Hun berichten worden ingeklapt, hun onderwerpen en privéberichten verborgen.",
+                                        subtitle: "Negeer iemand met de drie puntjes (⋯) rechtsboven een bericht van die persoon, en dan “… negeren”. Hun berichten worden ingeklapt, hun onderwerpen en privéberichten verborgen.",
                                         systemImage: "person.slash", trailing: nil)
                     }
                 }
@@ -377,7 +377,7 @@ struct SettingsView: View {
                                 systemImage: "lock.shield", url: ForumLinks.privacy)
                     SettingLink(title: "Contact met de beheerders", subtitle: ForumLinks.contactEmail,
                                 systemImage: "envelope", url: ForumLinks.mail(subject: "Zeilersforum-app"))
-                    SettingHint("Het forum en de app zijn van de vereniging Zeilersforum.nl, en richten zich op zeilers van 18 jaar en ouder. Ongepaste berichten meld je via ⋯ bij een bericht.")
+                    SettingHint("Het forum en de app zijn van de vereniging Zeilersforum.nl, en richten zich op zeilers van 18 jaar en ouder. Een ongepast bericht meld je met de drie puntjes (⋯) rechtsboven het bericht, en dan “Melden aan moderators”.")
                 }
             }
             .padding(.bottom, 24)
