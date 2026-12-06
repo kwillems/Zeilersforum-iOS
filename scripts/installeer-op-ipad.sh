@@ -6,7 +6,12 @@
 #           scripts/installeer-op-ipad.sh "Naam"     (een bepaald toestel, op naam of UDID)
 #
 # Je team-ID wordt uit je certificaat gehaald en staat dus niet in de repo.
+#
+# De bundle-ID is hier nl.kwillems.zeilersforum, niet die van de App Store-versie (nl.zeilersforum.app):
+# een ID die een persoonlijk team eenmaal gebruikt, kan de vereniging niet meer registreren. Met
+# ZF_BUNDLE_ID=... kies je een andere.
 set -e
+BUNDLE_ID=${ZF_BUNDLE_ID:-nl.kwillems.zeilersforum}
 cd "$(dirname "$0")/.."
 
 # Team-ID: de OU van het Apple Development-certificaat in de sleutelhanger.
@@ -53,14 +58,14 @@ echo "Bouwen…"
 # (SwiftSoup) is daarin vele malen trager.
 xcodebuild -project Zeilersforum.xcodeproj -scheme Zeilersforum -configuration Release \
   -destination "id=$UDID" -derivedDataPath build/DerivedData \
-  -allowProvisioningUpdates DEVELOPMENT_TEAM="$TEAM" -quiet build
+  -allowProvisioningUpdates DEVELOPMENT_TEAM="$TEAM" PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" -quiet build
 
 APP=build/DerivedData/Build/Products/Release-iphoneos/Zeilersforum.app
 echo "Installeren…"
 xcrun devicectl device install app --device "$UDID" "$APP" >/dev/null
 
 echo "Starten…"
-if xcrun devicectl device process launch --device "$UDID" nl.kwillems.zeilersforum >/dev/null 2>&1; then
+if xcrun devicectl device process launch --device "$UDID" "$BUNDLE_ID" >/dev/null 2>&1; then
   echo "Klaar: de app draait op $NAME."
 else
   echo "Geïnstalleerd, maar starten lukte niet. Is het toestel vergrendeld, of moet je de"

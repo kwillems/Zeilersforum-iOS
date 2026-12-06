@@ -1,7 +1,7 @@
 # Xcode-project voor XcodeGen: `xcodegen` in deze map maakt Zeilersforum.xcodeproj.
 name: Zeilersforum
 options:
-  bundleIdPrefix: nl.kwillems
+  bundleIdPrefix: nl.zeilersforum
   deploymentTarget:
     iOS: "17.0"
   developmentLanguage: nl
@@ -14,7 +14,8 @@ settings:
     MARKETING_VERSION: "1.0.0"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.0"
-    # Vul hier je eigen Team ID in (Xcode → Signing & Capabilities), of kies hem daar.
+    # Team ID van de vereniging Zeilersforum.nl (Apple Developer Program), voor de App Store.
+    # Leeg: kies het team in Xcode (Signing & Capabilities). scripts/installeer-op-ipad.sh geeft zijn eigen team mee.
     DEVELOPMENT_TEAM: ""
 targets:
   Zeilersforum:
@@ -27,7 +28,9 @@ targets:
       - package: ZeilersforumKit
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: nl.kwillems.zeilersforum
+        # De App Store-versie van de vereniging. Een eigen build op je toestel (scripts/installeer-op-ipad.sh)
+        # gebruikt een andere ID, zodat deze niet in een persoonlijk team wordt vastgelegd.
+        PRODUCT_BUNDLE_IDENTIFIER: nl.zeilersforum.app
         PRODUCT_NAME: Zeilersforum
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

@@ -34,6 +34,8 @@ struct TopicView: View {
     @State private var deleting: Post?
     /// Bericht dat je aan het melden bent.
     @State private var reporting: Post?
+    /// Link naar het bericht dat gemeld wordt (voor een melding per e-mail).
+    @State private var reportLink = ""
     /// Melding onderaan: net genegeerd (met "Ongedaan maken"), of melding verstuurd.
     @State private var banner: Banner?
     @State private var bannerTask: Task<Void, Never>?
@@ -204,7 +206,11 @@ struct TopicView: View {
                                  onQuote: { quote(row.post) },
                                  onEdit: { if let e = row.post.editUrl { compose = .edit(editUrl: e) } },
                                  onDelete: { deleting = row.post },
-                                 onReport: row.post.reportUrl == nil ? nil : { reporting = row.post },
+                                 // Ingelogd via het meldformulier van het forum; als gast per e-mail aan de beheerders.
+                                 onReport: row.post.reportUrl == nil && app.status.loggedIn ? nil : {
+                                     reportLink = "\(ForumParser.pageUrl(baseUrl, page: row.page, perPage: perPage))#\(row.post.id)"
+                                     reporting = row.post
+                                 },
                                  ignored: app.ignored.contains(row.post.author),
                                  onIgnore: canIgnore(row.post) ? { ignore(row.post.author, $0) } : nil,
                                  shareUrl: "\(ForumParser.pageUrl(baseUrl, page: row.page, perPage: perPage))#\(row.post.id)",
@@ -336,7 +342,7 @@ struct TopicView: View {
         } message: { Text(actionError ?? "") }
         .sheet(isPresented: $showLogin, onDismiss: { Task { await refresh() } }) { LoginView() }
         .sheet(item: $reporting) { post in
-            ReportView(post: post) { show(Banner(text: "Melding verstuurd naar de moderators")) }
+            ReportView(post: post, link: reportLink, topicTitle: topicTitle) { show(Banner(text: "Melding verstuurd naar de moderators")) }
         }
         .overlay(alignment: .bottom) {
             if let b = banner {
@@ -1005,7 +1011,7 @@ struct PostView: View {
     let onQuote: () -> Void
     let onEdit: () -> Void
     let onDelete: () -> Void
-    /// Melden aan de moderators (alleen als de site de link geeft, dus als je bent ingelogd).
+    /// Melden aan de moderators: ingelogd via het forum (als de site de link geeft), als gast per e-mail.
     var onReport: (() -> Void)? = nil
     /// Schrijver wordt genegeerd: bericht ingeklapt, met een knop om het toch te tonen.
     var ignored = false
@@ -1378,12 +1384,16 @@ final class TopSaver {
 
 /// Een bericht melden aan de moderators: een korte reden (verplicht) en eventueel een toelichting.
 /// Gaat via het meldformulier van het forum ("Rapporteren aan moderator").
+/// Als gast (geen meldlink) wordt het een e-mail aan de beheerders, met de link naar het bericht.
 struct ReportView: View {
     let post: Post
+    var link = ""
+    var topicTitle = ""
     let onSent: () -> Void
 
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @State private var reason = ""
     @State private var text = ""
     @State private var sending = false
@@ -1400,7 +1410,11 @@ struct ReportView: View {
                 } header: {
                     Text("Reden")
                 } footer: {
-                    Text("Je melding over het bericht van \(post.author) (#\(post.id)) gaat naar de moderators van het forum.")
+                    if byMail {
+                        Text("Je bent niet ingelogd. Je melding over het bericht van \(post.author) (#\(post.id)) gaat daarom per e-mail naar de beheerders (\(ForumLinks.contactEmail)). Na Verder opent je e-mailapp, met de link naar het bericht erin.")
+                    } else {
+                        Text("Je melding over het bericht van \(post.author) (#\(post.id)) gaat naar de moderators van het forum.")
+                    }
                 }
                 Section("Toelichting (mag leeg)") {
                     TextField("Toelichting", text: $text, axis: .vertical)
@@ -1408,6 +1422,12 @@ struct ReportView: View {
                 }
                 if let error {
                     Section { Text(error).foregroundStyle(.red) }
+                }
+                Section {
+                    Link(destination: ForumLinks.childSafety) {
+                        Label("Gaat het om misbruik van kinderen? Lees wat je kunt doen", systemImage: "hand.raised")
+                    }
+                    .font(.footnote)
                 }
             }
             .readingTextSize()
@@ -1417,7 +1437,7 @@ struct ReportView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Annuleren") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     if sending { ProgressView() } else {
-                        Button("Versturen") { Task { await send() } }
+                        Button(byMail ? "Verder" : "Versturen") { Task { await send() } }
                             .disabled(reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
@@ -1428,8 +1448,10 @@ struct ReportView: View {
         .presentationDetents([.medium, .large])
     }
 
+    private var byMail: Bool { post.reportUrl == nil }
+
     private func send() async {
-        guard let url = post.reportUrl else { return }
+        guard let url = post.reportUrl else { sendMail(); return }
         sending = true
         error = nil
         do {
@@ -1441,6 +1463,19 @@ struct ReportView: View {
             self.error = describe(error)
         }
         sending = false
+    }
+
+    private func sendMail() {
+        let reason = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        var body = "Ik meld een bericht van \(post.author) (#\(post.id))"
+        if !topicTitle.isEmpty { body += " in \"\(topicTitle)\"" }
+        body += ".\n\(link)\n\nReden: \(reason)\n"
+        if !text.isEmpty { body += "\nToelichting:\n\(text)\n" }
+        openURL(ForumLinks.mail(subject: "Melding: bericht van \(post.author)", body: body)) { accepted in
+            if accepted { dismiss() }
+            else { error = "Er is geen e-mailapp ingesteld. Stuur je melding naar \(ForumLinks.contactEmail), met de link naar het bericht." }
+        }
     }
 }
 

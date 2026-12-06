@@ -126,6 +126,15 @@ struct LoginView: View {
 
     enum Field { case user, password }
 
+    /// Akkoord met de regels (richtlijn 1.2 van Apple: geen ruimte voor ongepaste inhoud), met links naar de pagina's.
+    private static let agreement: AttributedString = {
+        let md = "Door in te loggen ga je akkoord met de [forumregels](\(ForumLinks.rules.absoluteString)) "
+            + "en de [normen voor kindveiligheid](\(ForumLinks.childSafety.absoluteString)). "
+            + "Beledigingen, intimidatie, porno en misbruik van kinderen worden niet getolereerd: zulke berichten worden "
+            + "verwijderd, en het account kan worden geblokkeerd. Het forum is voor zeilers van 18 jaar en ouder."
+        return (try? AttributedString(markdown: md)) ?? AttributedString(md)
+    }()
+
     var body: some View {
         NavigationStack {
             Form {
@@ -148,6 +157,9 @@ struct LoginView: View {
                     Section { Text(error).foregroundStyle(.red) }
                 }
                 Section {
+                    Text(Self.agreement)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                     Link("Nog geen account? Registreer op zeilersforum.nl",
                          destination: URL(string: "https://zeilersforum.nl/index.php/cb-registration")!)
                         .font(.footnote)
@@ -203,6 +215,8 @@ struct SettingsView: View {
     @State private var showLogin = false
     @State private var confirmLogout = false
     @State private var chooseIcon = false
+    @State private var confirmDelete = false
+    @Environment(\.openURL) private var openURL
 
     private var style: AppStyle { AppStyle(rawValue: styleRaw) ?? .classic }
     private var order: PostOrder { PostOrder(rawValue: orderRaw) ?? .oldestFirst }
@@ -333,6 +347,9 @@ struct SettingsView: View {
                 SettingsGroup(title: "Account en app", icon: "person") {
                     if let user = app.status.username {
                         SettingRow(title: user, subtitle: "Tik om uit te loggen", systemImage: "person.crop.circle.fill") { confirmLogout = true }
+                        SettingRow(title: "Account verwijderen",
+                                   subtitle: "Je account op het forum laten verwijderen, per e-mail aan de beheerders",
+                                   systemImage: "person.crop.circle.badge.xmark") { confirmDelete = true }
                     } else {
                         SettingRow(title: "Niet ingelogd", subtitle: "Tik om in te loggen", systemImage: "person.crop.circle") { showLogin = true }
                     }
@@ -350,6 +367,18 @@ struct SettingsView: View {
                     .buttonStyle(.plain)
                     SettingHint("Deze app is vrije software onder de Mozilla Public License 2.0 (MPL-2.0). De naam Zeilersforum, het logo en de inhoud van het forum zijn van het forum.")
                 }
+
+                SettingsGroup(title: "Over het forum", icon: "info.circle") {
+                    SettingLink(title: "Forumregels", subtitle: "Wat wel en niet mag op het forum",
+                                systemImage: "list.bullet.rectangle", url: ForumLinks.rules)
+                    SettingLink(title: "Kindveiligheid", subtitle: "Misbruik van kinderen melden, en wat het forum ertegen doet",
+                                systemImage: "hand.raised", url: ForumLinks.childSafety)
+                    SettingLink(title: "Privacybeleid", subtitle: "Welke gegevens de app gebruikt, en waarvoor",
+                                systemImage: "lock.shield", url: ForumLinks.privacy)
+                    SettingLink(title: "Contact met de beheerders", subtitle: ForumLinks.contactEmail,
+                                systemImage: "envelope", url: ForumLinks.mail(subject: "Zeilersforum-app"))
+                    SettingHint("Het forum en de app zijn van de vereniging Zeilersforum.nl, en bedoeld voor zeilers van 18 jaar en ouder. Ongepaste berichten meld je via ⋯ bij een bericht.")
+                }
             }
             .padding(.bottom, 24)
         }
@@ -357,6 +386,16 @@ struct SettingsView: View {
         .readingTextSize()
         .navigationTitle("Instellingen")
         .task { await measureCache() }
+        .confirmationDialog("Account verwijderen?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("E-mail opstellen") {
+                openURL(ForumLinks.mail(subject: "Account verwijderen",
+                                        body: "Graag wil ik mijn account op zeilersforum.nl laten verwijderen.\n\nGebruikersnaam: \(app.status.username ?? "")\n"))
+            }
+            Button("Privacybeleid lezen") { openURL(ForumLinks.privacy) }
+            Button("Annuleer", role: .cancel) {}
+        } message: {
+            Text("Stuur een e-mail aan \(ForumLinks.contactEmail) vanaf het adres dat bij je account hoort. De beheerders verwijderen je account binnen een maand. Je berichten blijven op het forum staan, maar zonder je naam.")
+        }
         .sheet(isPresented: $showLogin) { LoginView() }
         .sheet(isPresented: $chooseIcon) {
             NavigationStack {
@@ -689,6 +728,20 @@ private struct SettingRow: View {
     var body: some View {
         Button(action: action) { SettingRowLabel(title: title, subtitle: subtitle, systemImage: systemImage) }
             .buttonStyle(.plain)
+    }
+}
+
+/// Een regel die een pagina in de browser opent (of een e-mail).
+private struct SettingLink: View {
+    let title: String
+    var subtitle: String? = nil
+    var systemImage: String? = nil
+    let url: URL
+    var body: some View {
+        Link(destination: url) {
+            SettingRowLabel(title: title, subtitle: subtitle, systemImage: systemImage, trailing: "arrow.up.right")
+        }
+        .buttonStyle(.plain)
     }
 }
 
