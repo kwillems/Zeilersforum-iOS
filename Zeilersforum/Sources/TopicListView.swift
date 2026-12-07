@@ -335,6 +335,11 @@ struct TopicRow: View {
                     .font(replies.count > 3 ? .headline : .title2)
                     .lineLimit(1).minimumScaleFactor(0.7)
                 Text(topic.replies == 1 ? "reactie" : "reacties").font(.caption2)
+                // Vastgezet: een speldje onder het aantal reacties, in het gele vak.
+                if topic.sticky {
+                    Image(systemName: "pin.fill").font(.system(size: 13)).padding(.top, 4)
+                        .accessibilityLabel("Vastgezet")
+                }
             }
             .foregroundStyle(ZfColor.zfCount)
             .frame(width: 56)
@@ -398,14 +403,12 @@ struct TopicTile: View {
         let sub: AnyShapeStyle = fresh ? AnyShapeStyle(ZfPair(0x2C3410, 0xE6F7A0).color(scheme).opacity(0.75)) : AnyShapeStyle(ZfColor.zfSecondary)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 4) {
-                if topic.sticky {
-                    Image(systemName: "pin.fill").font(.system(size: 10)).accessibilityLabel("Vastgezet")
-                }
                 Text(showCategory ? topic.category : "")
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text(shortAgo(topic.lastPostAgo.isEmpty ? topic.lastPostAt : topic.lastPostAgo))
                     .padding(.trailing, 6)
+                if topic.sticky { StickyBadge() }
             }
             .font(.caption2.weight(.medium))
             .foregroundStyle(sub)
@@ -500,6 +503,14 @@ struct CleanTopicRow: View {
                 if topic.hasAttachment {
                     Image(systemName: "paperclip").font(.caption).foregroundStyle(ZfColor.zfSecondary)
                         .accessibilityLabel("Bijlage")
+                }
+                // Vastgezet: een labeltje met een speldje in het accent, naast dat met het aantal reacties.
+                if topic.sticky {
+                    Image(systemName: "pin.fill").font(.system(size: 10))
+                        .padding(.horizontal, 6).padding(.vertical, 3)
+                        .background(ZfColor.zfChip, in: Capsule())
+                        .foregroundStyle(ZfColor.zfBlue)
+                        .accessibilityLabel("Vastgezet")
                 }
                 HStack(spacing: 3) {
                     Image(systemName: "bubble.left").font(.system(size: 10))
@@ -718,4 +729,20 @@ func isNearEnd(_ id: String, in ids: [String], ahead: Int) -> Bool {
 /// Afgebroken (bijvoorbeeld omdat het scherm weg is): geen fout om te melden.
 func isCancellation(_ error: Error) -> Bool {
     error is CancellationError || (error as? URLError)?.code == .cancelled
+}
+
+/// Lime: een vastgezet onderwerp krijgt rechtsboven een limoengeel speldje op een zwart rondje (in het donker
+/// andersom), net als het logo. Het valt op op een witte en op een gele tegel.
+struct StickyBadge: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let dark = scheme == .dark
+        Circle().fill(dark ? Color.volt : Color.onVolt)
+            .frame(width: 22, height: 22)
+            .overlay(Image(systemName: "pin.fill").font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(dark ? Color.onVolt : Color.volt))
+            .accessibilityElement()
+            .accessibilityLabel("Vastgezet")
+    }
 }
