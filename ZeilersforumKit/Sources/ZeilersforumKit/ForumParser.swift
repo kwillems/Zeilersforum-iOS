@@ -258,7 +258,8 @@ public enum ForumParser {
             plainText: textEl.map(plainText) ?? "",
             editUrl: actionLink(table, "edit"),
             deleteUrl: actionLink(table, "delete"),
-            reportUrl: table.one("a[href*=/report/]")?.abs("href").nilIfBlank
+            reportUrl: table.one("a[href*=/report/]")?.abs("href").nilIfBlank,
+            deleted: table.hasClass("kdeleted")
         )
     }
 

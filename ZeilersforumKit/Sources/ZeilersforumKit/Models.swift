@@ -178,6 +178,8 @@ public struct Post: Hashable, Sendable, Identifiable {
     public var deleteUrl: String?
     /// Link "Rapporteren aan moderator" (alleen als je bent ingelogd).
     public var reportUrl: String? = nil
+    /// Verwijderd bericht: alleen moderators zien het nog, het forum markeert het met table.kmsg.kdeleted.
+    public var deleted: Bool = false
 }
 
 public struct TopicPage: Sendable {

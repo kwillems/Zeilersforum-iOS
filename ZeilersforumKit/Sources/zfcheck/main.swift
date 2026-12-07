@@ -387,6 +387,18 @@ section("Voorbeeld (JSON)") { _ in
     check(ForumParser.previewHtml("[]") == nil, "leeg antwoord = niet ingelogd")
 }
 
+section("Verwijderde berichten (moderators)") { _ in
+    // Moderators zien verwijderde berichten nog; het forum geeft die tabel de klasse kdeleted (gelijk aan de Android-test).
+    let html = """
+        <div class="kmsg-header"><span class="kmsg-id-left"><a id="1">#1</a></span></div>
+        <table class="kmsg"><tr><td><div class="kmsgtext">Gewoon</div></td></tr></table>
+        <div class="kmsg-header"><span class="kmsg-id-left"><a id="2">#2</a></span></div>
+        <table class="kmsg kdeleted"><tr><td><div class="kmsgtext">Weg</div></td></tr></table>
+        """
+    let posts = (try? ForumParser.parseTopic(html, url: "https://zeilersforum.nl/index.php/x/1-y"))?.posts ?? []
+    check(posts.map(\.deleted) == [false, true], "verwijderd herkend: \(posts.map(\.deleted))")
+}
+
 section("Adressen") { _ in
     check(ForumParser.isTopicUrl("http://www.zeilersforum.nl/index.php/forum-hoofdmenu-37/82-algemene/611296-winterklaar-maken?start=25#123"), "onderwerp herkend")
     check(!ForumParser.isTopicUrl(categoryUrl), "categorie is geen onderwerp")

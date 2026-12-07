@@ -1059,6 +1059,7 @@ struct PostView: View {
     var isNew = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
     @State private var glow = 0.0
     @State private var shownLabel: String?
     @State private var labelOpacity = 0.0
@@ -1082,6 +1083,12 @@ struct PostView: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 10) {
+            // Verwijderd bericht (alleen moderators zien het nog): grijze achtergrond, zoals op de site, met een labeltje.
+            if post.deleted {
+                Label("Verwijderd bericht, alleen zichtbaar voor moderators", systemImage: "trash")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.red)
+            }
             header
             if showsTitle {
                 Text(post.title).font(.subheadline.weight(.semibold))
@@ -1092,6 +1099,10 @@ struct PostView: View {
             }
         }
         .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(post.deleted ? ZfPair(0xE2E2E2, 0x3A3A3C).color(scheme) : Color.clear)
+        // Rode streep langs de linkerkant, zodat het niet op een (ook grijs) citaat lijkt.
+        .overlay(alignment: .leading) { if post.deleted { Rectangle().fill(.red).frame(width: 4) } }
         .task(id: highlightLabel) { await flash() }
     }
 
