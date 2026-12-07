@@ -169,7 +169,13 @@ struct TopicListView: View {
         .navigationTitle(logoTitle ? (style == .classic ? "ZeilersForum.nl" : "Zeilersforum") : title)
         .inlineTitle()
         .toolbar {
-            if logoTitle && style == .classic { ToolbarItem(placement: .principal) { ForumLogoTitle() } }
+            if logoTitle && style == .classic { LeadingLogoItem { ForumLogoTitle() } }
+            // Clean: alleen de naam, links, zoals op Android.
+            if logoTitle && style == .clean {
+                LeadingLogoItem {
+                    Text("Zeilersforum").font(.system(size: 25, weight: .semibold)).foregroundStyle(ZfColor.zfText)
+                }
+            }
         }
         .refreshable { await reload() }
         .task { if page == 0 { await firstLoad() } }

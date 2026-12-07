@@ -197,9 +197,15 @@ struct SailsShape: Shape {
 /// Titel in de kopbalk met het witte zeillogo, zoals de kop van de website: "ZeilersForum.nl".
 struct ForumLogoTitle: View {
     var body: some View {
-        HStack(spacing: 6) {
-            SailsShape().fill(.white).frame(width: 18, height: 24)
-            Text("ZeilersForum.nl").font(.headline).foregroundStyle(.white)
+        // Op de iPhone 22 punten, zodat het naast de drie knoppen past; op de iPad 25, net als Clean en Lime.
+        #if os(iOS)
+        let size: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 25 : 22
+        #else
+        let size: CGFloat = 22
+        #endif
+        HStack(spacing: size * 0.35) {
+            SailsShape().fill(.white).frame(width: size * 1.05, height: size * 1.4)
+            Text("ZeilersForum.nl").font(.system(size: size, weight: .semibold)).foregroundStyle(.white)
         }
         .accessibilityElement(children: .combine)
     }
@@ -275,11 +281,13 @@ struct LimeLogoTitle: View {
 
     var body: some View {
         let dark = scheme == .dark
-        HStack(spacing: 10) {
+        // Een rondje van 42 punten en de titel op 25 punten, halfvet: iets groter dan op Android.
+        HStack(spacing: 11) {
             Circle().fill(dark ? Color.volt : Color.onVolt)
-                .frame(width: 34, height: 34)
-                .overlay(SailsShape().fill(dark ? Color.onVolt : Color.volt).frame(width: 17, height: 22))
-            Text("zeilersforum").font(.headline).foregroundStyle(ZfColor.zfText)
+                .frame(width: 42, height: 42)
+                .overlay(SailsShape().fill(dark ? Color.onVolt : Color.volt).frame(width: 21, height: 28))
+            Text("zeilersforum").font(.system(size: 25, weight: .semibold)).foregroundStyle(ZfColor.zfText)
+                .fixedSize()
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Zeilersforum")
@@ -298,8 +306,28 @@ private struct LimeTabLogo: ViewModifier {
     @Environment(\.appStyle) private var style
     func body(content: Content) -> some View {
         content.toolbar {
-            if style == .lime { ToolbarItem(placement: .principal) { LimeLogoTitle() } }
+            if style == .lime { LeadingLogoItem { LimeLogoTitle() } }
         }
+    }
+}
+
+/// Een logo links in de kopbalk, zoals op Android, ook op de iPad (daar zet iOS het middenstuk echt in het
+/// midden). Het lege middenstuk houdt de gewone titel weg.
+struct LeadingLogoItem<Logo: View>: ToolbarContent {
+    @ViewBuilder var logo: () -> Logo
+
+    var body: some ToolbarContent {
+        #if os(iOS)
+        ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
+        if #available(iOS 26, *) {
+            // Zonder de glazen knopachtergrond die iOS 26 achter items in de balk zet.
+            ToolbarItem(placement: .topBarLeading) { logo().fixedSize() }.sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .topBarLeading) { logo().fixedSize() }
+        }
+        #else
+        ToolbarItem(placement: .principal) { logo() }
+        #endif
     }
 }
 
