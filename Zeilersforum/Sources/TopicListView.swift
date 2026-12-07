@@ -334,7 +334,9 @@ struct TopicRow: View {
                 Text(replies)
                     .font(replies.count > 3 ? .headline : .title2)
                     .lineLimit(1).minimumScaleFactor(0.7)
+                // Op één regel: met de grotere letter op de iPad iets kleiner, in plaats van "reac-ties".
                 Text(topic.replies == 1 ? "reactie" : "reacties").font(.caption2)
+                    .lineLimit(1).minimumScaleFactor(0.7)
                 // Vastgezet: een speldje onder het aantal reacties, in het gele vak.
                 if topic.sticky {
                     Image(systemName: "pin.fill").font(.system(size: 13)).padding(.top, 4)
