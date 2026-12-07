@@ -1,27 +1,19 @@
 #!/bin/sh
-# Bouwt de app, ondertekent hem met je eigen Apple Development-certificaat en zet hem op een
-# aangesloten iPhone of iPad. Nodig na 7 dagen met een gratis Apple ID (dan verloopt de ondertekening).
+# Bouwt een testversie van de app, ondertekend door het team van de vereniging, en zet hem op een
+# aangesloten iPhone of iPad. Xcode registreert het toestel zo nodig zelf bij het team.
 #
 # Gebruik:  scripts/installeer-op-ipad.sh            (eerste aangesloten iPhone/iPad)
 #           scripts/installeer-op-ipad.sh "Naam"     (een bepaald toestel, op naam of UDID)
 #
-# Je team-ID wordt uit je certificaat gehaald en staat dus niet in de repo.
-#
-# De bundle-ID is hier nl.kwillems.zeilersforum, niet die van de App Store-versie (nl.zeilersforum.app):
-# een ID die een persoonlijk team eenmaal gebruikt, kan de vereniging niet meer registreren. Met
-# ZF_BUNDLE_ID=... kies je een andere.
+# De testversie heeft een eigen bundle-ID (nl.zeilersforum.app.test), zodat hij naast de App Store-versie
+# (nl.zeilersforum.app) kan staan. Met ZF_BUNDLE_ID=... kies je een andere.
 set -e
-BUNDLE_ID=${ZF_BUNDLE_ID:-nl.kwillems.zeilersforum}
+BUNDLE_ID=${ZF_BUNDLE_ID:-nl.zeilersforum.app.test}
 cd "$(dirname "$0")/.."
 
-# Team-ID: de OU van het Apple Development-certificaat in de sleutelhanger.
-TEAM=$(security find-certificate -a -c "Apple Development" -p 2>/dev/null \
-  | openssl x509 -noout -subject 2>/dev/null | sed -n 's/.*OU=\([A-Z0-9]*\).*/\1/p' | head -1)
-if [ -z "$TEAM" ]; then
-  echo "Geen Apple Development-certificaat gevonden."
-  echo "Zet je Apple ID in Xcode: Settings → Accounts, en maak daar een Apple Development-certificaat."
-  exit 1
-fi
+# Team: dat van de vereniging Zeilersforum.nl (KJ7BT2ZAKW). Met ZF_TEAM=... kies je een ander.
+# Het account (app@zeilersforum.nl) moet in Xcode staan: Settings → Apple Accounts.
+TEAM=${ZF_TEAM:-KJ7BT2ZAKW}
 
 # Toestel: een echt (geen gesimuleerd) toestel dat verbonden is.
 JSON=$(mktemp)
@@ -58,7 +50,7 @@ echo "Bouwen…"
 # (SwiftSoup) is daarin vele malen trager.
 xcodebuild -project Zeilersforum.xcodeproj -scheme Zeilersforum -configuration Release \
   -destination "id=$UDID" -derivedDataPath build/DerivedData \
-  -allowProvisioningUpdates DEVELOPMENT_TEAM="$TEAM" PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" -quiet build
+  -allowProvisioningUpdates -allowProvisioningDeviceRegistration DEVELOPMENT_TEAM="$TEAM" PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" -quiet build
 
 APP=build/DerivedData/Build/Products/Release-iphoneos/Zeilersforum.app
 echo "Installeren…"

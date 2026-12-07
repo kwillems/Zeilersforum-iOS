@@ -56,9 +56,9 @@ Op je eigen iPhone of iPad zetten kan ook zonder Xcode te openen:
 scripts/installeer-op-ipad.sh
 ```
 
-Het script haalt je team-ID uit je Apple Development-certificaat, bouwt de app, en installeert en start hem op het aangesloten toestel. Met een gratis Apple ID werkt de app 7 dagen; daarna draai je het script opnieuw.
+Het script bouwt een testversie, ondertekend door het team van de vereniging Zeilersforum.nl, en installeert en start hem op het aangesloten toestel. Daarvoor moet het account van de vereniging in Xcode staan (Settings → Apple Accounts). Met `ZF_TEAM=...` gebruik je een ander team.
 
-- Bundle-ID `nl.kwillems.zeilersforum`
+- Bundle-ID `nl.zeilersforum.app` (App Store), `nl.zeilersforum.app.test` (testversie via het script)
 - SwiftUI, iOS 17+, iPhone en iPad
 - [SwiftSoup](https://github.com/scinfu/SwiftSoup) (MIT) voor het lezen van de HTML, net als jsoup in de Android-app
 
