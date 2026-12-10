@@ -1,6 +1,6 @@
 # Zeilersforum-app voor iPhone en iPad
 
-App voor [zeilersforum.nl](https://zeilersforum.nl) op iPhone en iPad. De Android-versie staat in een eigen repo, [Zeilersforum](https://github.com/kwillems/Zeilersforum). Daar is uitgezocht hoe het forum werkt. Deze app gebruikt dezelfde aanpak, vertaald naar Swift.
+App voor [zeilersforum.nl](https://zeilersforum.nl) op iPhone en iPad, te vinden in de [App Store](https://apps.apple.com/nl/app/zeilersforum/id6844092293). De Android-versie staat in een eigen repo, [Zeilersforum](https://github.com/kwillems/Zeilersforum). Daar is uitgezocht hoe het forum werkt. Deze app gebruikt dezelfde aanpak, vertaald naar Swift.
 
 ## Functies
 
@@ -25,7 +25,8 @@ App voor [zeilersforum.nl](https://zeilersforum.nl) op iPhone en iPad. De Androi
 - Opmaakbalk (vet, cursief, onderstrepen, doorhalen, citaat, link, lijsten, kleur, grootte, afbeelding, video, code, spoiler, centreren), de smileys van het forum, en een Voorbeeld dat het forum zelf opmaakt. De opmaakbalk staat onderaan (boven het toetsenbord) of bovenaan: Instellingen → Schrijven
 - Bijlagen: foto's (verkleind tot max. 1024 px), met "Invoegen" op de plek van de cursor, en bestanden van de typen die het forum toestaat (max. 6 per bericht)
 - Emoji: het forum kan de meeste emoji niet opslaan. Emoji waar het forum een smiley voor heeft (🙂 😉 😀 …) worden bij versturen die smiley, de rest wordt weggelaten, met vooraf een venster "Versturen zonder" of "Aanpassen". In een titel worden alle emoji weggelaten. Geldt ook voor privéberichten
-- Privéberichten: postvak in, verzonden, lezen, beantwoorden, nieuw bericht en verwijderen, met teller voor ongelezen berichten
+- Privéberichten: postvak in, verzonden, lezen, beantwoorden, nieuw bericht, met teller voor ongelezen berichten
+- Privéberichten verwijderen: naar links vegen, of meerdere tegelijk via **Selecteer** rechtsboven (zoals in Mail) met **Selecteer alles**; altijd met **Ongedaan maken**. Verwijderde berichten staan nog 48 uur in de **Prullenbak** (derde keuze naast Postvak in en Verzonden), vanwaar je ze met **Zet terug** terugzet. Lezen en definitief verwijderen kan daar niet, net als op de site
 
 ### Account
 - Inloggen (wachtwoord in de sleutelhanger), automatisch opnieuw inloggen als de sessie verlopen is: het forum stuurt je na het inloggen meteen door naar de pagina die je wilde zien, en na een kwartier stilte gaat het eerste verzoek alleen, zodat het forum de onthoud-mij-cookie niet als gestolen ziet
