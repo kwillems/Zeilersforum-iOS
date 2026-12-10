@@ -101,6 +101,12 @@ final class PageCache: @unchecked Sendable {
     init(directory: URL) {
         dir = directory.appendingPathComponent("pages", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        // Opgeslagen pagina's (soms privéberichten of het Clubhuis) niet mee in de iCloud-back-up
+        // (veiligheidsreview, N-02). Geldt voor de hele map, ook voor bestanden die er later bij komen.
+        var url = dir
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
     }
 
     private func file(_ key: String) -> URL {

@@ -30,6 +30,20 @@ final class ImagePipeline: @unchecked Sendable {
         return URLSession(configuration: config)
     }()
 
+    /// Per foto: doorverwijzingen naar het eigen netwerk weigeren, en stoppen als de server meldt dat de foto
+    /// groter is dan 25 MB.
+    private final class MediaGuard: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+        static let maxBytes: Int64 = 25 * 1024 * 1024
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest) async -> URLRequest? {
+            guard let host = request.url?.host, !PrivateAddresses.hostIsPrivate(host) else { return nil }
+            return request
+        }
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse) async -> URLSession.ResponseDisposition {
+            response.expectedContentLength > Self.maxBytes ? .cancel : .allow
+        }
+    }
+
     /// Alle uitgepakte foto's uit het geheugen halen (bij "Cache legen").
     func clear() { cache.removeAllObjects() }
 
@@ -45,7 +59,10 @@ final class ImagePipeline: @unchecked Sendable {
         let task: Task<CGImage?, Never> = lock.withLock {
             if let t = inFlight[key] { return t }
             let t = Task.detached(priority: .userInitiated) { () -> CGImage? in
-                guard let (data, resp) = try? await Self.session.data(from: ForumUrls.secureMedia(url)),
+                // Niets uit het eigen netwerk van de lezer (ook niet na een doorverwijzing), hooguit 25 MB.
+                let safe = ForumUrls.secureMedia(url)
+                guard let host = safe.host, !PrivateAddresses.hostIsPrivate(host),
+                      let (data, resp) = try? await Self.session.data(for: URLRequest(url: safe), delegate: MediaGuard()),
                       (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true
                 else { return nil }
                 return Self.downsample(data, maxPixels: maxPixels)

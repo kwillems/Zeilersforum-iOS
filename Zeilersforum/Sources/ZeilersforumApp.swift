@@ -195,7 +195,9 @@ struct TabStack<Root: View>: View {
                 path.append(Route.topic(url: ForumParser.fixUrl(s), title: ""))
                 return .handled
             }
-            return .systemAction
+            // Alleen https, http en mailto openen. Een link in een bericht kan ook tel:, sms:, itms-services:
+            // of de eigen link van een andere app zijn; die worden geweigerd (veiligheidsreview, N-01).
+            return SafeLinks.isSafe(url) ? .systemAction : .discarded
         })
     }
 }

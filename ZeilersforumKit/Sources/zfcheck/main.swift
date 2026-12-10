@@ -441,6 +441,27 @@ section("Veiligheid: alleen het forum (review 3.1.0)") { _ in
     check(ForumUrls.secureMedia(URL(string: "http://img.example/a.jpg")!).absoluteString == "https://img.example/a.jpg", "foto via https")
 }
 
+section("Veiligheid: links en thuisnetwerk (ronde 3)") { _ in
+    // Gelijk aan SecurityRulesTest in de Android-app.
+    for ok in ["https://example.com/a", "HTTP://example.com", "mailto:app@zeilersforum.nl"] {
+        check(SafeLinks.isSafe(URL(string: ok)!), "link toegestaan: \(ok)")
+    }
+    for bad in ["tel:0612345678", "sms:0612345678", "itms-services://?action=download-manifest", "javascript:alert(1)",
+                "file:///etc/passwd", "facetime:x", "whatsapp://send?text=x"] {
+        check(!SafeLinks.isSafe(URL(string: bad)!), "link geweigerd: \(bad)")
+    }
+    for priv in ["127.0.0.1", "10.0.0.1", "172.16.5.4", "172.31.255.255", "192.168.1.1", "169.254.169.254", "100.64.0.1",
+                 "0.0.0.0", "224.0.0.1", "::1", "::", "fe80::1", "fd00::1", "::ffff:192.168.1.1"] {
+        check(PrivateAddresses.isPrivate(priv), "eigen netwerk: \(priv)")
+    }
+    for pub in ["8.8.8.8", "172.32.0.1", "192.169.1.1", "100.128.0.1", "2a00:1450:4001::1", "::ffff:8.8.8.8"] {
+        check(!PrivateAddresses.isPrivate(pub), "openbaar: \(pub)")
+    }
+    for host in ["localhost", "router.local", "127.0.0.1", "[::1]", "192.168.178.1"] {
+        check(PrivateAddresses.hostIsPrivate(host), "naam naar eigen netwerk: \(host)")
+    }
+}
+
 section("Adressen") { _ in
     check(ForumParser.isTopicUrl("http://www.zeilersforum.nl/index.php/forum-hoofdmenu-37/82-algemene/611296-winterklaar-maken?start=25#123"), "onderwerp herkend")
     check(!ForumParser.isTopicUrl(categoryUrl), "categorie is geen onderwerp")

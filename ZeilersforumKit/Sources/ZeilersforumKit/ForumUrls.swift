@@ -33,11 +33,67 @@ public enum ForumUrls {
     }
 }
 
+/// Soorten links die de app mag openen (veiligheidsreview, N-01). Een link in een bericht kan ook tel:, sms:,
+/// itms-services: of de eigen link van een andere app zijn; die opent de app niet. Gelijk aan ForumLinks.isSafe
+/// in de Android-app.
+public enum SafeLinks {
+    public static let schemes: Set<String> = ["https", "http", "mailto"]
+    public static func isSafe(_ url: URL) -> Bool { schemes.contains(url.scheme?.lowercased() ?? "") }
+}
+
 /// Volgt een doorverwijzing alleen als die weer via https naar het forum gaat; anders stopt het verzoek
 /// bij de doorverwijzing. Zo kan een inlog of formulier nooit bij een andere site uitkomen.
 final class ForumOnlyRedirects: NSObject, URLSessionTaskDelegate, Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest) async -> URLRequest? {
         ForumUrls.isForum(request.url) ? request : nil
+    }
+}
+
+/// Adressen in het eigen netwerk van de lezer (router, NAS, printer) en het toestel zelf. Foto's daarvan haalt
+/// de app niet op: een bericht kan anders via de telefoon van een lezer apparaten in diens thuisnetwerk
+/// aanspreken (veiligheidsreview, M-03). Gelijk aan PrivateAddresses in de Android-app.
+public enum PrivateAddresses {
+    /// Een IPv4- of IPv6-adres als tekst.
+    public static func isPrivate(_ ip: String) -> Bool {
+        var v4 = in_addr()
+        if inet_pton(AF_INET, ip, &v4) == 1 {
+            let b = withUnsafeBytes(of: v4.s_addr) { Array($0) }
+            let (x, y) = (Int(b[0]), Int(b[1]))
+            return x == 0 || x == 10 || x == 127 || (x == 100 && (64...127).contains(y)) || (x == 169 && y == 254)
+                || (x == 172 && (16...31).contains(y)) || (x == 192 && y == 168) || x >= 224
+        }
+        var v6 = in6_addr()
+        if inet_pton(AF_INET6, ip, &v6) == 1 {
+            let b = withUnsafeBytes(of: v6) { Array($0) }
+            if b.allSatisfy({ $0 == 0 }) || (b[0..<15].allSatisfy { $0 == 0 } && b[15] == 1) { return true } // :: en ::1
+            if b[0] & 0xFE == 0xFC { return true }                       // fc00::/7
+            if b[0] == 0xFE && b[1] & 0xC0 == 0x80 { return true }        // fe80::/10
+            if b[0] == 0xFF { return true }                               // multicast
+            if b[0..<10].allSatisfy({ $0 == 0 }) && b[10] == 0xFF && b[11] == 0xFF {  // ::ffff:a.b.c.d
+                return isPrivate("\(b[12]).\(b[13]).\(b[14]).\(b[15])")
+            }
+            return false
+        }
+        return false
+    }
+
+    /// Wijst deze naam (of dit adres) naar het eigen netwerk? Ook "localhost" en namen op .local.
+    /// Lukt het opzoeken niet, dan false: dan mislukt het ophalen toch.
+    public static func hostIsPrivate(_ host: String) -> Bool {
+        let h = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        if h == "localhost" || h.hasSuffix(".localhost") || h.hasSuffix(".local") { return true }
+        var hints = addrinfo(); hints.ai_socktype = SOCK_STREAM
+        var res: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(h, nil, &hints, &res) == 0, let first = res else { return false }
+        defer { freeaddrinfo(first) }
+        var p: UnsafeMutablePointer<addrinfo>? = first
+        while let ai = p {
+            var buf = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            if getnameinfo(ai.pointee.ai_addr, ai.pointee.ai_addrlen, &buf, socklen_t(buf.count), nil, 0, NI_NUMERICHOST) == 0,
+               isPrivate(String(cString: buf)) { return true }
+            p = ai.pointee.ai_next
+        }
+        return false
     }
 }
