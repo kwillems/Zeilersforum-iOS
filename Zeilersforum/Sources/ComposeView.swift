@@ -325,7 +325,11 @@ struct ComposeView: View {
         for url in urls where uploadCount < ForumClient.maxAttachments {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            guard let data = try? Data(contentsOf: url) else { continue }
+            // Hooguit 10 MB, ook als de grootte vooraf onbekend is (veiligheidsreview 3.1.0, M-04).
+            guard let data = Self.readAtMost(url, max: Self.maxFileBytes) else {
+                sendError = "\(url.lastPathComponent): te groot (max. \(Self.maxFileBytes / 1_000_000) MB)."
+                continue
+            }
             let ext = url.pathExtension.lowercased()
             let isImage = ["jpg", "jpeg", "png", "gif"].contains(ext)
             if isImage, let jpeg = compressPhoto(data) {
@@ -340,6 +344,19 @@ struct ComposeView: View {
     }
 
     static let allowedTypes: [UTType] = ForumClient.allowedExtensions.compactMap { UTType(filenameExtension: $0) }
+
+    /// Grens per bestand, zoals in de Android-app; de server weigert grote bestanden toch.
+    static let maxFileBytes = 10_000_000
+
+    /// Leest hooguit `max` bytes; is het bestand groter (of onleesbaar), dan nil. Een enorm bestand wordt
+    /// zo nooit helemaal in het geheugen gelezen.
+    static func readAtMost(_ url: URL, max: Int) -> Data? {
+        if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > max { return nil }
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: max + 1), data.count <= max else { return nil }
+        return data
+    }
 
     /// Voor het voorbeeld: nieuwe foto's bestaan nog niet op het forum; laat de naam zien.
     static func previewText(_ text: String, files: [PickedFile]) -> String {

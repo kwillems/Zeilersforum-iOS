@@ -72,7 +72,8 @@ public actor ForumClient {
         config.httpShouldSetCookies = true
         config.timeoutIntervalForRequest = 60
         config.httpAdditionalHeaders = ["User-Agent": Self.userAgent, "Accept-Language": "nl-NL,nl;q=0.9"]
-        session = URLSession(configuration: config)
+        // Doorverwijzingen alleen naar het forum zelf (veiligheidsreview 3.1.0, H-01).
+        session = URLSession(configuration: config, delegate: ForumOnlyRedirects(), delegateQueue: nil)
         cookies = CookieKeeper(storage: storage, directory: dir)
         self.credentials = credentials
         cache = PageCache(directory: dir)
@@ -172,7 +173,9 @@ public actor ForumClient {
 
     /// GET; bij een tijdelijke serverfout (5xx) wordt het na een korte pauze nog één keer geprobeerd.
     private func get(_ url: String, headers: [String: String] = [:]) async throws -> String {
-        guard let u = URL(string: url) else { throw ForumError("Ongeldig adres") }
+        // Oude forumlinks (http, www) eerst naar https://zeilersforum.nl; andere sites niet.
+        guard let u = URL(string: ForumParser.fixUrl(url)), ForumUrls.isForum(u) else { throw ForumError("Alleen pagina's van zeilersforum.nl") }
+        let epoch = sessionEpoch
         var req = URLRequest(url: u)
         headers.forEach { req.setValue($1, forHTTPHeaderField: $0) }
         for attempt in 0..<2 {
@@ -180,6 +183,7 @@ public actor ForumClient {
                 let (data, resp) = try await session.data(for: req)
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
                 if (200..<300).contains(code) {
+                    try checkEpoch(epoch)
                     cookies.persist()
                     let html = decode(data)
                     noteSession(html)
@@ -196,7 +200,8 @@ public actor ForumClient {
 
     /// POST; geeft de HTML en de uiteindelijke URL (na doorverwijzingen) terug.
     private func post(_ url: String, body: Data, contentType: String, headers: [String: String] = [:]) async throws -> (String, String) {
-        guard let u = URL(string: url) else { throw ForumError("Ongeldig adres") }
+        guard let u = URL(string: ForumParser.fixUrl(url)), ForumUrls.isForum(u) else { throw ForumError("Alleen pagina's van zeilersforum.nl") }
+        let epoch = sessionEpoch
         var req = URLRequest(url: u)
         req.httpMethod = "POST"
         req.httpBody = body
@@ -208,6 +213,7 @@ public actor ForumClient {
             let http = resp as? HTTPURLResponse
             let code = http?.statusCode ?? 0
             if !(200..<400).contains(code) { throw ForumError("Server gaf \(code)") }
+            try checkEpoch(epoch)
             cookies.persist()
             let html = decode(data)
             noteSession(html)
@@ -503,7 +509,9 @@ public actor ForumClient {
         }
         let fields = hidden.filter { $0.0 != "return" } + [("return", Self.cbReturn(landing)),
             ("username", username), ("passwd", password), ("remember", "yes"), ("Submit", "")]
-        let (result, finalUrl) = try await post(action, body: Self.formEncode(fields), contentType: "application/x-www-form-urlencoded")
+        // Het wachtwoord gaat alleen naar het forum, ook als de pagina een ander adres zou noemen.
+        let safeAction = ForumUrls.formAction(action, fallback: "\(Self.base)/index.php/cb-login")
+        let (result, finalUrl) = try await post(safeAction, body: Self.formEncode(fields), contentType: "application/x-www-form-urlencoded")
         var ok = ForumParser.isLoggedIn(result)
         if !ok { ok = ForumParser.isLoggedIn(try await get("\(Self.base)/")) }
         guard ok else {
@@ -582,7 +590,21 @@ public actor ForumClient {
         unreadLookups = [:]
     }
 
+    /// Telt op bij elk uitloggen. Een antwoord van een verzoek dat vóór het uitloggen vertrok, wordt daarna
+    /// genegeerd: het kan de ingelogde status of de opgeslagen pagina's niet terugzetten (veiligheidsreview 3.1.0, M-05).
+    private var sessionEpoch = 0
+
+    private func checkEpoch(_ epoch: Int) throws {
+        if epoch != sessionEpoch { throw ForumError("Uitgelogd tijdens het ophalen") }
+    }
+
     public func logout() {
+        sessionEpoch += 1
+        // Vooruit ophalen stoppen en wat al klaarstond vergeten.
+        listPrefetch.values.forEach { $0.cancel() }
+        topicPrefetch.values.forEach { $0.cancel() }
+        pmPrefetch.values.forEach { $0.cancel() }
+        listPrefetch = [:]; topicPrefetch = [:]; pmPrefetch = [:]; unreadLookups = [:]
         cookies.clear()
         cache?.clear()
         credentials.clear()

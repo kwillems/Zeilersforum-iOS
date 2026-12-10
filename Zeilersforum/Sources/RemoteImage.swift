@@ -1,5 +1,6 @@
 import ImageIO
 import SwiftUI
+import ZeilersforumKit
 
 /// Haalt foto's op en pakt ze verkleind uit, tot de grootte waarop ze getoond worden.
 /// AsyncImage pakt een foto bij elke keer in beeld komen opnieuw uit, op volle grootte;
@@ -19,6 +20,16 @@ final class ImagePipeline: @unchecked Sendable {
 
     private static func key(_ url: URL, _ maxPixels: Int) -> String { "\(maxPixels)|\(url.absoluteString)" }
 
+    /// Eigen verbinding voor foto's (veiligheidsreview 3.1.0, M-03): forumcookies gaan alleen naar het forum
+    /// (bijlagen in het Clubhuis), en andere sites kunnen geen cookies zetten.
+    static let session: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.httpCookieStorage = HTTPCookieStorage.shared
+        config.httpCookieAcceptPolicy = .never
+        config.timeoutIntervalForRequest = 30
+        return URLSession(configuration: config)
+    }()
+
     /// Alle uitgepakte foto's uit het geheugen halen (bij "Cache legen").
     func clear() { cache.removeAllObjects() }
 
@@ -34,7 +45,7 @@ final class ImagePipeline: @unchecked Sendable {
         let task: Task<CGImage?, Never> = lock.withLock {
             if let t = inFlight[key] { return t }
             let t = Task.detached(priority: .userInitiated) { () -> CGImage? in
-                guard let (data, resp) = try? await URLSession.shared.data(from: url),
+                guard let (data, resp) = try? await Self.session.data(from: ForumUrls.secureMedia(url)),
                       (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true
                 else { return nil }
                 return Self.downsample(data, maxPixels: maxPixels)

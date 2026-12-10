@@ -77,6 +77,12 @@ final class CookieKeeper: @unchecked Sendable {
         }
         if let data = try? PropertyListSerialization.data(fromPropertyList: list, format: .binary, options: 0) {
             try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            // Niet mee in de iCloud-back-up (veiligheidsreview 3.1.0, M-02): wie de app op een ander toestel
+            // terugzet, logt daar opnieuw in.
+            var url = file
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? url.setResourceValues(values)
         }
     }
 

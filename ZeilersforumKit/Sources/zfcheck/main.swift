@@ -425,6 +425,22 @@ section("Prullenbak privéberichten") { _ in
     check(p.items.first?.partnerUrl?.hasSuffix("/lid-a") == true, "link naar lid")
 }
 
+section("Veiligheid: alleen het forum (review 3.1.0)") { _ in
+    // Gelijk aan SecurityRulesTest in de Android-app.
+    check(ForumUrls.isForum("https://zeilersforum.nl/index.php/forum-125/index"), "forum via https")
+    check(ForumUrls.isForum("https://www.zeilersforum.nl/index.php"), "www via https")
+    for bad in ["http://zeilersforum.nl/index.php", "https://zeilersforum.nl.evil.example/", "https://evilzeilersforum.nl/",
+                "https://user:pw@zeilersforum.nl/", "https://example.com/?u=https://zeilersforum.nl", "ftp://zeilersforum.nl/",
+                "https://zeilersforum.nl:8443/"] {
+        check(!ForumUrls.isForum(bad), "geweigerd: \(bad)")
+    }
+    let fallback = "https://zeilersforum.nl/index.php/cb-login"
+    check(ForumUrls.formAction("https://zeilersforum.nl/index.php/cb-login?x=1", fallback: fallback) == "https://zeilersforum.nl/index.php/cb-login?x=1", "inlogactie forum")
+    check(ForumUrls.formAction("https://evil.example/steal", fallback: fallback) == fallback, "inlogactie elders geweigerd")
+    check(ForumUrls.formAction("http://zeilersforum.nl/index.php/cb-login", fallback: fallback) == fallback, "inlogactie via http geweigerd")
+    check(ForumUrls.secureMedia(URL(string: "http://img.example/a.jpg")!).absoluteString == "https://img.example/a.jpg", "foto via https")
+}
+
 section("Adressen") { _ in
     check(ForumParser.isTopicUrl("http://www.zeilersforum.nl/index.php/forum-hoofdmenu-37/82-algemene/611296-winterklaar-maken?start=25#123"), "onderwerp herkend")
     check(!ForumParser.isTopicUrl(categoryUrl), "categorie is geen onderwerp")
