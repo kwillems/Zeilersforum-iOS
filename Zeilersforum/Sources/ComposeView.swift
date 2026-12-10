@@ -337,6 +337,11 @@ struct ComposeView: View {
                 nextKey += 1
                 files.append(PickedFile(key: key, fileName: url.deletingPathExtension().lastPathComponent + ".jpg", data: jpeg, mimeType: "image/jpeg"))
             } else {
+                // Alle bijlagen samen hooguit 30 MB (review 3); foto's worden verkleind en tellen nauwelijks.
+                guard files.reduce(0, { $0 + $1.data.count }) + data.count <= Self.maxTotalBytes else {
+                    sendError = "\(url.lastPathComponent): de bijlagen worden samen te groot (max. \(Self.maxTotalBytes / 1_000_000) MB per bericht)."
+                    continue
+                }
                 let mime = UTType(filenameExtension: ext)?.preferredMIMEType ?? "application/octet-stream"
                 files.append(PickedFile(key: nil, fileName: url.lastPathComponent, data: data, mimeType: mime))
             }
@@ -347,6 +352,8 @@ struct ComposeView: View {
 
     /// Grens per bestand, zoals in de Android-app; de server weigert grote bestanden toch.
     static let maxFileBytes = 10_000_000
+    /// Alle bijlagen van één bericht samen, zoals in de Android-app (review 3).
+    static let maxTotalBytes = 30_000_000
 
     /// Leest hooguit `max` bytes; is het bestand groter (of onleesbaar), dan nil. Een enorm bestand wordt
     /// zo nooit helemaal in het geheugen gelezen.

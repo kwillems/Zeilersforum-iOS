@@ -641,6 +641,18 @@ public enum ForumParser {
         return (form.abs("action").nilIfBlank ?? "\(base)/index.php/cb-login", fields)
     }
 
+    /// Het uitlogformulier van Community Builder (of Joomla), zoals het voor een ingelogd lid op de pagina staat:
+    /// actie en verborgen velden (met het beveiligingstoken). Nil als er geen is (bijvoorbeeld als gast).
+    /// Gelijk aan ForumParser.logoutForm in de Android-app.
+    public static func logoutForm(_ html: String) -> (action: String, fields: [(String, String)])? {
+        let doc = parseDoc(html)
+        let selector = "input[name=op2][value=logout], input[name=view][value=logout], input[name=task][value=user.logout]"
+        guard let form = doc.one("form.cbLogoutForm") ?? doc.all("form").first(where: { $0.one(selector) != nil }),
+              form.one("input[name=passwd]") == nil else { return nil }
+        let fields = form.all("input[type=hidden]").map { ($0.at("name"), $0.at("value")) }.filter { !$0.0.isEmpty }
+        return (form.abs("action").nilIfBlank ?? "\(base)/index.php/cb-login", fields)
+    }
+
     public static func loginError(_ html: String) -> String? {
         parseDoc(html).one("div.alert-error div.alert-message, div.alert-message")?.txt
     }

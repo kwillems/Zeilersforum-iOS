@@ -50,6 +50,8 @@ final class AppModel {
     /// Uitloggen: inlog, cookies en opgeslagen pagina's wissen (ForumClient), en ook de opgeslagen foto's,
     /// waaronder bijlagen uit het Clubhuis (hertoets, R-04).
     func logout() async {
+        // Eerst op het forum uitloggen (sessie en "onthoud mij" ongeldig), dan alles op het toestel wissen.
+        _ = await client.logoutOnServer()
         await client.logout()
         URLCache.shared.removeAllCachedResponses()
         ImagePipeline.shared.clear()

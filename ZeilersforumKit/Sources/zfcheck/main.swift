@@ -473,6 +473,22 @@ section("Veiligheid: foto's begrensd (hertoets R-01)") { _ in
     check(limitBig != nil && limitBig! == nil, "groter dan de grens: geweigerd (ook zonder opgegeven grootte)")
 }
 
+section("Uitloggen op het forum (review 3)") { _ in
+    // Gelijk aan SessionAndRedirectTest.logoutFormIsFoundForMembersOnly in de Android-app.
+    let member = """
+    <form action="https://zeilersforum.nl/index.php/cb-logout" method="post" class="cbLogoutForm">
+      <input type="hidden" name="op2" value="logout" /><input type="hidden" name="cbsecuritym3" value="cbm_1234" />
+    </form>
+    """
+    let form = ForumParser.logoutForm(member)
+    check(form?.action == "https://zeilersforum.nl/index.php/cb-logout", "actie van het uitlogformulier")
+    check(form?.fields.contains { $0.0 == "cbsecuritym3" && $0.1 == "cbm_1234" } == true, "beveiligingstoken mee")
+    let joomla = #"<form action="/index.php" method="post"><input type="hidden" name="task" value="user.logout"/></form>"#
+    check(ForumParser.logoutForm(joomla) != nil, "Joomla-uitlogformulier")
+    check(ForumParser.logoutForm(#"<form class="cbLoginForm"><input type="hidden" name="op2" value="login"/><input name="passwd"/></form>"#) == nil,
+          "gast: geen uitlogformulier")
+}
+
 section("Updatemelding: versie in de App Store") { _ in
     check(StoreVersion.isNewer("3.1.1", than: "3.1.0"), "3.1.1 nieuwer dan 3.1.0")
     check(StoreVersion.isNewer("3.1.10", than: "3.1.9"), "3.1.10 nieuwer dan 3.1.9")

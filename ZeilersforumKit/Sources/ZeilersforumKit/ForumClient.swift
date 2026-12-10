@@ -174,6 +174,18 @@ public actor ForumClient {
     // MARK: - HTTP
 
     /// GET; bij een tijdelijke serverfout (5xx) wordt het na een korte pauze nog één keer geprobeerd.
+    /// Hooguit 10 MB per forumpagina (een gewone pagina is ~0,1 MB); URLSession pakt compressie zelf uit,
+    /// dus dit telt de uitgepakte bytes (review 3).
+    static let maxPageBytes = 10 * 1024 * 1024
+
+    private func limitedData(for req: URLRequest) async throws -> (Data, URLResponse) {
+        let (bytes, resp) = try await session.bytes(for: req)
+        guard let data = try await collectAtMost(bytes, max: Self.maxPageBytes) else {
+            throw ForumError("Pagina te groot")
+        }
+        return (data, resp)
+    }
+
     private func get(_ url: String, headers: [String: String] = [:]) async throws -> String {
         // Oude forumlinks (http, www) eerst naar https://zeilersforum.nl; andere sites niet.
         guard let u = URL(string: ForumParser.fixUrl(url)), ForumUrls.isForum(u) else { throw ForumError("Alleen pagina's van zeilersforum.nl") }
@@ -182,7 +194,7 @@ public actor ForumClient {
         headers.forEach { req.setValue($1, forHTTPHeaderField: $0) }
         for attempt in 0..<2 {
             let html: String? = try await oneAtATimeAfterQuiet {
-                let (data, resp) = try await session.data(for: req)
+                let (data, resp) = try await limitedData(for: req)
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
                 if (200..<300).contains(code) {
                     try checkEpoch(epoch)
@@ -211,7 +223,7 @@ public actor ForumClient {
         req.setValue(url, forHTTPHeaderField: "Referer")
         headers.forEach { req.setValue($1, forHTTPHeaderField: $0) }
         return try await oneAtATimeAfterQuiet {
-            let (data, resp) = try await session.data(for: req)
+            let (data, resp) = try await limitedData(for: req)
             let http = resp as? HTTPURLResponse
             let code = http?.statusCode ?? 0
             if !(200..<400).contains(code) { throw ForumError("Server gaf \(code)") }
@@ -509,6 +521,18 @@ public actor ForumClient {
     static func landedOn(_ finalUrl: String, _ landing: String) -> Bool { finalUrl.before("#") == landing.before("#") }
 
     private func doLogin(username: String, password: String, landing: String) async throws -> LoginResult {
+        // Van account wisselen: het werk van het vorige account afbreken en zijn pagina's wissen, net als bij
+        // uitloggen (review 3). Automatisch opnieuw inloggen met hetzelfde account laat lopend werk staan.
+        if let previous = status.username, previous != username {
+            sessionEpoch += 1
+            listPrefetch.values.forEach { $0.cancel() }
+            topicPrefetch.values.forEach { $0.cancel() }
+            pmPrefetch.values.forEach { $0.cancel() }
+            listPrefetch = [:]; topicPrefetch = [:]; pmPrefetch = [:]; unreadLookups = [:]
+            cache?.clear()
+        }
+        // Wordt er uitgelogd terwijl deze inlog loopt, dan bewaart hij aan het eind niets (review 3).
+        let epoch = sessionEpoch
         // Schone sessie, zodat altijd met het opgegeven account wordt ingelogd.
         cookies.clear()
         if username != status.username { cache?.clear() }
@@ -528,6 +552,7 @@ public actor ForumClient {
             update { $0.loggedIn = false }
             throw ForumError(ForumParser.loginError(result) ?? "Inloggen mislukt")
         }
+        guard epoch == sessionEpoch else { throw ForumError("Uitgelogd tijdens het inloggen") }
         credentials.save(.init(username: username, password: password))
         sessionAlive()
         let avatar = ForumParser.myAvatar(result)
@@ -612,6 +637,26 @@ public actor ForumClient {
         // Is er niemand meer ingelogd, dan die meteen weer weg (hertoets M-05).
         if credentials.load() == nil && !status.loggedIn { cookies.clear() }
         throw ForumError("Uitgelogd tijdens het ophalen")
+    }
+
+    /// Ook op het forum zelf uitloggen, zodat de sessie en het "onthoud mij"-token daar ongeldig worden (review 3).
+    /// Hooguit een paar seconden; lukt het niet (geen internet, geen formulier), dan gaat het uitloggen in de app
+    /// gewoon door. true = het forum ziet je daarna als gast.
+    public func logoutOnServer() async -> Bool {
+        guard status.loggedIn || credentials.load() != nil else { return false }
+        let attempt = Task { () -> Bool in
+            var form = (try? await self.get(Self.loginFormUrl)).flatMap(ForumParser.logoutForm)
+            if form == nil { form = (try? await self.get("\(Self.base)/")).flatMap(ForumParser.logoutForm) }
+            guard let (action, fields) = form else { return false }
+            let target = ForumUrls.formAction(action, fallback: "\(Self.base)/index.php/cb-login")
+            guard let (result, _) = try? await self.post(target, body: Self.formEncode(fields),
+                                                         contentType: "application/x-www-form-urlencoded") else { return false }
+            return !ForumParser.isLoggedIn(result)
+        }
+        let timeout = Task { try? await Task.sleep(nanoseconds: 6_000_000_000); attempt.cancel() }
+        let ok = await attempt.value
+        timeout.cancel()
+        return ok
     }
 
     /// Uitloggen (veiligheidsreview M-05, hertoets 2): nieuw sessienummer, alles wissen, en daarna alle

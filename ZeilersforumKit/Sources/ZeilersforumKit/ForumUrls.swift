@@ -101,10 +101,19 @@ public enum PrivateAddresses {
 /// Leest hooguit [max] bytes uit een stroom (bijvoorbeeld een foto van een andere site). Meer dan [max]: nil,
 /// en er wordt niet verder gelezen. Ook als de server vooraf geen grootte opgeeft (hertoets, R-01).
 public func collectAtMost<S: AsyncSequence>(_ bytes: S, max: Int) async throws -> Data? where S.Element == UInt8 {
+    // In blokken van 64 kB naar Data: byte voor byte toevoegen is merkbaar trager bij forumpagina's.
     var data = Data()
+    var block = [UInt8]()
+    block.reserveCapacity(65_536)
     for try await b in bytes {
-        if data.count >= max { return nil }
-        data.append(b)
+        block.append(b)
+        if block.count == 65_536 {
+            if data.count + block.count > max { return nil }
+            data.append(contentsOf: block)
+            block.removeAll(keepingCapacity: true)
+        }
     }
+    if data.count + block.count > max { return nil }
+    data.append(contentsOf: block)
     return data
 }
