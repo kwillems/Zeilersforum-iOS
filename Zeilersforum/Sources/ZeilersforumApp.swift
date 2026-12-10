@@ -36,6 +36,8 @@ final class AppModel {
     let hidden = HiddenTopics()
     /// Leden die je negeert.
     let ignored = IgnoredUsers()
+    /// Updatemelding: staat er een nieuwere versie in de App Store?
+    let storeUpdates = StoreUpdates()
     /// Onderwerpen (id) die je als lid hebt geopend, met wanneer. Het forum telt de berichten daarin dan als
     /// gelezen; de lijsten die al openstaan (Recent, categorie, Mijn) laten hun teller "N nieuw" daarom meteen weg.
     private(set) var readAt: [String: Date] = [:]

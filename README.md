@@ -38,6 +38,7 @@ App voor [zeilersforum.nl](https://zeilersforum.nl) op iPhone en iPad, te vinden
   - **Lime**: tegels op gebroken wit of diep zwart (op de iPad rechtop 2 naast elkaar, liggend 3), een tegel met nieuwe berichten zachtgeel met groot "+N", limoengeel accent, een zwevende menubalk, en bovenaan Recent een begroeting met "Nieuw in jouw onderwerpen", privéberichten en Mijn onderwerpen
 - Instelbaar app-icoon (twaalf varianten met de twee zeilen, dezelfde als op Android; standaard Klassiek): Instellingen → Uiterlijk → App-icoon
 - Instellingen in vier groepen: Uiterlijk, Lezen, Schrijven, en Account en app
+- Updatemelding: staat er een nieuwere versie in de App Store (volgens Apples openbare opzoekdienst, hooguit eens per uur), dan meldt de app dat bovenaan Recent, met "Bijwerken" naar de App Store en "Later". Bekijken in een testversie: start de app met het argument `-zfFakeUpdate`
 - iPad: een leeskolom van ongeveer 66 tekens per regel met een grotere letter; liggend een bredere kolom en een nog iets grotere letter
 
 ## Bouwen

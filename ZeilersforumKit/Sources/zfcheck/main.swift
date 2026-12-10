@@ -462,6 +462,23 @@ section("Veiligheid: links en thuisnetwerk (ronde 3)") { _ in
     }
 }
 
+section("Updatemelding: versie in de App Store") { _ in
+    check(StoreVersion.isNewer("3.1.1", than: "3.1.0"), "3.1.1 nieuwer dan 3.1.0")
+    check(StoreVersion.isNewer("3.1.10", than: "3.1.9"), "3.1.10 nieuwer dan 3.1.9")
+    check(StoreVersion.isNewer("3.2", than: "3.1.9"), "3.2 nieuwer dan 3.1.9")
+    check(!StoreVersion.isNewer("3.1.0", than: "3.1.0"), "gelijk is niet nieuwer")
+    check(!StoreVersion.isNewer("3.1", than: "3.1.0"), "3.1 is gelijk aan 3.1.0")
+    check(!StoreVersion.isNewer("3.0.20", than: "3.1.0"), "ouder is niet nieuwer")
+    check(StoreVersion.runs(minimumOs: "17.0", on: "18.2"), "draait op nieuwere iOS")
+    check(!StoreVersion.runs(minimumOs: "19.0", on: "18.2"), "niet op te oude iOS")
+    check(StoreVersion.runs(minimumOs: nil, on: "17.0"), "zonder opgave: ja")
+    let json = #"{"resultCount":1,"results":[{"trackId":6844092293,"version":"3.1.1","minimumOsVersion":"17.0"}]}"#
+    let parsed = StoreVersion.parse(Data(json.utf8))
+    check(parsed?.version == "3.1.1" && parsed?.minimumOs == "17.0", "antwoord van Apple gelezen")
+    check(StoreVersion.parse(Data(#"{"resultCount":0,"results":[]}"#.utf8)) == nil, "geen resultaat: niets")
+    check(StoreVersion.parse(Data("geen json".utf8)) == nil, "kapot antwoord: niets")
+}
+
 section("Adressen") { _ in
     check(ForumParser.isTopicUrl("http://www.zeilersforum.nl/index.php/forum-hoofdmenu-37/82-algemene/611296-winterklaar-maken?start=25#123"), "onderwerp herkend")
     check(!ForumParser.isTopicUrl(categoryUrl), "categorie is geen onderwerp")

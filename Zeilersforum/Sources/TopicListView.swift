@@ -5,6 +5,8 @@ import ZeilersforumKit
 struct RecentView: View {
     @AppStorage(Settings.recentPeriodKey) private var periodRaw = RecentPeriod.sinceLastVisit.rawValue
     @Environment(\.appStyle) private var style
+    @Environment(AppModel.self) private var app
+    @Environment(\.scenePhase) private var scenePhase
 
     private var period: RecentPeriod { RecentPeriod(rawValue: periodRaw) ?? .sinceLastVisit }
 
@@ -13,8 +15,13 @@ struct RecentView: View {
                       title: "Recent",
                       sectionTitle: period == .sinceLastVisit ? "Recente discussies"
                                                               : "Recente discussies · \(period.label.lowercased())",
-                      logoTitle: true, limeHeader: true)
+                      logoTitle: true, limeHeader: true, showUpdate: true)
             .id(period)
+            // Bij openen of terugkomen in de app (hooguit eens per uur) de App Store vragen of er een nieuwere versie is.
+            .task { await app.storeUpdates.checkIfDue() }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { Task { await app.storeUpdates.checkIfDue() } }
+            }
             .toolbar {
                 // Lime: de periode staat in de kop van de lijst zelf.
                 if style != .lime { ToolbarItem(placement: .primaryAction) {
@@ -43,6 +50,8 @@ struct TopicListView: View {
     var needsLogin = false
     /// Lime: bovenaan de begroeting met de blokken (bij Recent) in plaats van het kopje.
     var limeHeader = false
+    /// Bovenaan de melding als er een nieuwere versie in de App Store staat (bij Recent).
+    var showUpdate = false
 
     @Environment(AppModel.self) private var app
     @Environment(\.appStyle) private var style
@@ -79,6 +88,9 @@ struct TopicListView: View {
 
     var body: some View {
         List {
+            if showUpdate && app.storeUpdates.available && !app.storeUpdates.dismissed {
+                UpdateBanner().zfCardRow()
+            }
             if !subcategories.isEmpty {
                 SectionLabel(text: "Subcategorieën").zfLabelRow()
                 ForEach(subcategories) { c in

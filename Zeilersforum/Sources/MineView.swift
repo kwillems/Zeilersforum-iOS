@@ -64,7 +64,21 @@ struct AccountAndSettingsButtons: ViewModifier {
             .toolbar {
                 ToolbarItem(placement: .primaryAction) { account }
                 ToolbarItem(placement: .primaryAction) {
-                    Button { showSettings = true } label: { Label("Instellingen", systemImage: "gearshape") }
+                    // Oranje stipje zolang er een nieuwere versie in de App Store staat (ook na "Later").
+                    Button { showSettings = true } label: {
+                        if app.storeUpdates.available {
+                            // Eén geheel (ZStack): een losse overlay op een Label tekent de werkbalk niet.
+                            ZStack(alignment: .topTrailing) {
+                                Image(systemName: "gearshape")
+                                Circle().fill(UpdateBanner.orange)
+                                    .frame(width: 9, height: 9)
+                                    .offset(x: 3, y: -2)
+                            }
+                        } else {
+                            Label("Instellingen", systemImage: "gearshape")
+                        }
+                    }
+                    .accessibilityLabel(app.storeUpdates.available ? "Instellingen, er is een nieuwe versie" : "Instellingen")
                 }
             }
             .sheet(isPresented: $showLogin) { LoginView() }
@@ -359,6 +373,15 @@ struct SettingsView: View {
                                    + ". Alleen opgehaalde pagina's en foto's; je blijft ingelogd.",
                                systemImage: "trash") { Task { await clearCache() } }
                         .disabled(clearing)
+                    if app.storeUpdates.available {
+                        // Gelijk aan Android: een nieuwere versie staat in de App Store.
+                        Link(destination: StoreVersion.storeUrl) {
+                            SettingRowLabel(title: "Nieuwe versie",
+                                            subtitle: "Er is een nieuwe versie. Tik om bij te werken in de App Store",
+                                            systemImage: "sparkles", trailing: "arrow.up.right", iconColor: UpdateBanner.orange)
+                        }
+                        .buttonStyle(.plain)
+                    }
                     Link(destination: URL(string: "https://zeilersforum.nl")!) {
                         SettingRowLabel(title: "zeilersforum.nl",
                                         subtitle: "Versie " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–"),
@@ -696,11 +719,13 @@ private struct SettingRowLabel: View {
     var systemImage: String? = nil
     var trailing: String? = "chevron.right"
     var indent: CGFloat = 0
+    /// Andere kleur voor het icoon (de nieuwe versie: oranje, net als het stipje op het tandwiel).
+    var iconColor: Color? = nil
 
     var body: some View {
         HStack(spacing: 14) {
             if let systemImage {
-                Image(systemName: systemImage).font(.title3).foregroundStyle(ZfColor.zfSecondary).frame(width: 24)
+                Image(systemName: systemImage).font(.title3).foregroundStyle(iconColor.map(AnyShapeStyle.init) ?? AnyShapeStyle(ZfColor.zfSecondary)).frame(width: 24)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).foregroundStyle(ZfColor.zfText)
