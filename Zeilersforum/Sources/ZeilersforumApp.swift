@@ -39,6 +39,9 @@ final class AppModel {
     /// Onderwerpen (id) die je als lid hebt geopend, met wanneer. Het forum telt de berichten daarin dan als
     /// gelezen; de lijsten die al openstaan (Recent, categorie, Mijn) laten hun teller "N nieuw" daarom meteen weg.
     private(set) var readAt: [String: Date] = [:]
+    /// Privébericht dat in het geopende bericht is verwijderd: de lijst (MessagesView) neemt het over, met
+    /// "Ongedaan maken", net als bij vegen.
+    var pmDeleteRequest: PmDeleteRequest?
 
     func markRead(_ topicId: String) { readAt[topicId] = Date() }
 

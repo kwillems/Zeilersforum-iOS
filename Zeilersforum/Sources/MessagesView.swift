@@ -15,6 +15,17 @@ struct MessagesTab: View {
     }
 }
 
+/// Zo werkt de prullenbak van uddeIM op de site (geldt voor postvak in en verzonden).
+enum PmTrash {
+    static let note = "Ze gaan naar de prullenbak op de site en worden daar na 48 uur definitief verwijderd."
+}
+
+/// Verwijderen vanuit een geopend bericht, uitgevoerd door de lijst.
+struct PmDeleteRequest: Equatable {
+    let id: String
+    let box: PmBox
+}
+
 /// Privéberichten (uddeIM): postvak in en verzonden.
 struct MessagesView: View {
     @Environment(AppModel.self) private var app
@@ -25,21 +36,55 @@ struct MessagesView: View {
     @State private var loading = false
     @State private var error: String?
     @State private var compose: ComposeKind?
+    /// Meerdere berichten selecteren ("Selecteer"): de aangevinkte ids.
+    @State private var selecting = false
+    @State private var selection = Set<String>()
+    @State private var confirmBulk = false
+    /// Net verwijderd, wacht nog op "Ongedaan maken" ("box:id"); pas daarna gaat het naar het forum.
+    @State private var pending = Set<String>()
+    @State private var pendingBatch: [(id: String, box: PmBox)] = []
+    @State private var pendingTask: Task<Void, Never>?
+    @State private var banner: String?
+    @State private var deleteError: String?
 
-    /// Postvak in: berichten van leden die je negeert weglaten.
+    private static func key(_ id: String, _ box: PmBox) -> String { "\(box):\(id)" }
+
+    /// Postvak in: berichten van leden die je negeert weglaten. Net verwijderde berichten ook.
     private var shown: [PmSummary] {
-        guard box == .inbox, !app.ignored.keys.isEmpty else { return items }
-        return items.filter { !app.ignored.contains($0.partner) }
+        let visible = pending.isEmpty ? items : items.filter { !pending.contains(Self.key($0.id, box)) }
+        guard box == .inbox, !app.ignored.keys.isEmpty else { return visible }
+        return visible.filter { !app.ignored.contains($0.partner) }
     }
 
     var body: some View {
         List {
             ForEach(shown) { m in
-                NavButton(route: Route.pm(id: m.id, box: box, partner: m.partner), before: {
-                    let (id, b) = (m.id, box)
-                    Task { await app.client.prefetchPm(id, box: b) }
-                }) { PmRow(item: m, box: box) }
-                    .onAppear { if isNearEnd(m.id, in: items.map(\.id), ahead: 10) { Task { await loadMore() } } }
+                Group {
+                    if selecting {
+                        let on = selection.contains(m.id)
+                        Button {
+                            if on { selection.remove(m.id) } else { selection.insert(m.id) }
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                                    .font(.title3).foregroundStyle(on ? AnyShapeStyle(ZfColor.zfBlue) : AnyShapeStyle(.secondary))
+                                PmRow(item: m, box: box)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                    } else {
+                        NavButton(route: Route.pm(id: m.id, box: box, partner: m.partner), before: {
+                            let (id, b) = (m.id, box)
+                            Task { await app.client.prefetchPm(id, box: b) }
+                        }) { PmRow(item: m, box: box) }
+                    }
+                }
+                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                    Button(role: .destructive) { delete([m.id]) } label: { Label("Verwijder", systemImage: "trash") }
+                }
+                .onAppear { if isNearEnd(m.id, in: items.map(\.id), ahead: 10) { Task { await loadMore() } } }
             }
             if loading && !items.isEmpty { HStack { Spacer(); ProgressView(); Spacer() } }
         }
@@ -54,6 +99,7 @@ struct MessagesView: View {
             .readingColumn()
             .padding(.horizontal).padding(.vertical, 6)
             .background(.bar)
+            .disabled(selecting)
         }
         .overlay {
             if shown.isEmpty {
@@ -62,15 +108,102 @@ struct MessagesView: View {
                 else if page > 0 { ContentUnavailableView("Geen berichten", systemImage: "envelope.open") }
             }
         }
-        .navigationTitle("Privéberichten")
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button { compose = .pmNew(to: nil) } label: { Label("Nieuw bericht", systemImage: "square.and.pencil") }
+        .overlay(alignment: .bottom) {
+            if let banner {
+                UndoBanner(text: banner) { undoDelete() }
+                    .padding(.bottom, 12)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .animation(.easeOut(duration: 0.2), value: banner)
+        .navigationTitle("Privéberichten")
+        .toolbar {
+            // Zoals in Mail en Foto's: "Selecteer" rechtsboven; tijdens het selecteren links "Selecteer alles",
+            // rechts de prullenbak en "Klaar" (op de plek van "Selecteer").
+            if selecting {
+                ToolbarItem(placement: .topBarLeading) {
+                    let all = !shown.isEmpty && selection.count == shown.count
+                    Button(all ? "Deselecteer alles" : "Selecteer alles") {
+                        selection = all ? [] : Set(shown.map(\.id))
+                    }
+                }
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button(role: .destructive) { confirmBulk = true } label: {
+                        Label(selection.isEmpty ? "Verwijder" : "Verwijder \(selection.count)", systemImage: "trash")
+                    }
+                    .disabled(selection.isEmpty)
+                    Button("Klaar") { stopSelecting() }.fontWeight(.semibold)
+                }
+            } else {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button { compose = .pmNew(to: nil) } label: { Label("Nieuw bericht", systemImage: "square.and.pencil") }
+                    Button("Selecteer") { withAnimation { selecting = true } }.disabled(shown.isEmpty)
+                }
+            }
+        }
+        .confirmationDialog(selection.count == 1 ? "Bericht verwijderen?" : "\(selection.count) berichten verwijderen?",
+                            isPresented: $confirmBulk, titleVisibility: .visible) {
+            Button("Verwijderen", role: .destructive) { delete(Array(selection)); stopSelecting() }
+        } message: { Text(PmTrash.note) }
+        .alert("Verwijderen is niet gelukt", isPresented: Binding(get: { deleteError != nil }, set: { if !$0 { deleteError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(deleteError ?? "") }
         .sheet(item: $compose) { kind in ComposeView(kind: kind) { _ in Task { await reload() } } }
         .refreshable { await reload() }
-        .task(id: box) { items = []; page = 0; await reload() }
+        .task(id: box) { stopSelecting(); items = []; page = 0; await reload() }
+        .onDisappear { commitPending() }
+        .onChange(of: app.pmDeleteRequest) { _, r in
+            guard let r else { return }
+            app.pmDeleteRequest = nil
+            delete([r.id], in: r.box)
+        }
+    }
+
+    private func stopSelecting() {
+        withAnimation { selecting = false }
+        selection = []
+    }
+
+    /// Verwijderen met "Ongedaan maken": meteen uit de lijst, na een paar seconden echt naar het forum.
+    private func delete(_ ids: [String], in box: PmBox? = nil) {
+        guard !ids.isEmpty else { return }
+        commitPending()
+        let target = box ?? self.box
+        let batch = ids.map { (id: $0, box: target) }
+        pendingBatch = batch
+        withAnimation { pending.formUnion(batch.map { Self.key($0.id, $0.box) }) }
+        banner = ids.count == 1 ? "Bericht verwijderd" : "\(ids.count) berichten verwijderd"
+        pendingTask = Task {
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            if Task.isCancelled { return }
+            await commit(batch)
+        }
+    }
+
+    private func undoDelete() {
+        pendingTask?.cancel(); pendingTask = nil
+        let batch = pendingBatch; pendingBatch = []
+        withAnimation { pending.subtract(batch.map { Self.key($0.id, $0.box) }) }
+        banner = nil
+    }
+
+    /// Een verwijdering die nog wacht, nu meteen uitvoeren (bij een nieuwe verwijdering of weggaan).
+    private func commitPending() {
+        let batch = pendingBatch
+        guard !batch.isEmpty else { return }
+        pendingTask?.cancel(); pendingTask = nil
+        Task { await commit(batch) }
+    }
+
+    private func commit(_ batch: [(id: String, box: PmBox)]) async {
+        if pendingBatch.map(\.id) == batch.map(\.id) { pendingBatch = []; banner = nil }
+        var failed: String?
+        for b in batch {
+            do { try await app.client.pmDelete(b.id, box: b.box) } catch { failed = describe(error) }
+        }
+        await reload()
+        pending.subtract(batch.map { Self.key($0.id, $0.box) })
+        if let failed { deleteError = failed }
     }
 
     private func reload() async {
@@ -178,8 +311,9 @@ struct PmView: View {
             }
         }
         .confirmationDialog("Bericht verwijderen?", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Verwijderen", role: .destructive) { Task { await delete() } }
-        }
+            // Terug naar de lijst; die verwijdert het, met "Ongedaan maken" (zoals bij vegen).
+            Button("Verwijderen", role: .destructive) { app.pmDeleteRequest = PmDeleteRequest(id: id, box: box); dismiss() }
+        } message: { Text("Het bericht gaat naar de prullenbak op de site en wordt daar na 48 uur definitief verwijderd.") }
         .sheet(item: $compose) { kind in ComposeView(kind: kind) { _ in } }
         .galleryCover(item: $gallery)
         .task { if message == nil { await load() } }
@@ -190,8 +324,4 @@ struct PmView: View {
         catch { self.error = describe(error) }
     }
 
-    private func delete() async {
-        do { try await app.client.pmDelete(id, box: box); dismiss() }
-        catch { self.error = describe(error) }
-    }
 }
