@@ -105,9 +105,11 @@ public actor ForumClient {
         statusContinuations.values.forEach { $0.yield(s) }
     }
 
-    private func track(_ html: String) { track(parseDoc(html)) }
+    private func track(_ html: String, epoch: Int) { track(parseDoc(html), epoch: epoch) }
 
-    private func track(_ doc: Document) {
+    /// Alleen als er sinds het ophalen ([epoch]) niet is uitgelogd (hertoets M-05).
+    private func track(_ doc: Document, epoch: Int) {
+        guard epoch == sessionEpoch else { return }
         let loggedIn = ForumParser.isLoggedIn(doc)
         let unread = loggedIn ? (ForumParser.pmUnread(doc) ?? status.pmUnread) : nil
         let avatar = loggedIn ? ForumParser.myAvatar(doc) : nil
@@ -316,6 +318,7 @@ public actor ForumClient {
 
     /// Een pagina waarvoor je ingelogd moet zijn; logt zo nodig eerst automatisch in.
     private func getLoggedIn(_ url: String) async throws -> String {
+        let epoch = sessionEpoch
         var html = try await get(url)
         var doc = parseDoc(html, url)
         if !ForumParser.isLoggedIn(doc) {
@@ -323,7 +326,7 @@ public actor ForumClient {
             html = try await get(url)
             doc = parseDoc(html, url)
         }
-        track(doc)
+        track(doc, epoch: epoch)
         return html
     }
 
@@ -331,7 +334,11 @@ public actor ForumClient {
 
     /// Per account apart, zodat je na uitloggen niet ziet wat alleen voor leden is.
     private func cacheKey(_ url: String) -> String { (status.username ?? "-") + "|" + url.before("#") }
-    private func store(_ url: String, _ html: String) { cache?.put(cacheKey(url), html) }
+    /// Bewaart een pagina, maar alleen als er sinds het ophalen ([epoch]) niet is uitgelogd (hertoets M-05).
+    private func store(_ url: String, _ html: String, epoch: Int) {
+        guard epoch == sessionEpoch else { return }
+        cache?.put(cacheKey(url), html)
+    }
     private func cached(_ url: String) -> String? { cache?.get(cacheKey(url)) }
     private func lastPageKey(_ url: String) -> String { ForumParser.baseTopicUrl(url) + "?laatste" }
 
@@ -361,10 +368,11 @@ public actor ForumClient {
     }
 
     private func fetchTopicList(_ url: String, needsLogin: Bool) async throws -> TopicsPage {
+        let epoch = sessionEpoch
         let page = try await forumPage(url)
         if needsLogin && !page.loggedIn { throw NotLoggedInError() }
-        track(page.doc)
-        store(url, page.html)
+        track(page.doc, epoch: epoch)
+        store(url, page.html, epoch: epoch)
         return ForumParser.parseTopics(page.doc, url: url)
     }
 
@@ -374,9 +382,10 @@ public actor ForumClient {
     }
 
     public func forumIndex() async throws -> [Section] {
+        let epoch = sessionEpoch
         let page = try await forumPage(Self.indexUrl)
-        track(page.doc)
-        store(Self.indexUrl, page.html)
+        track(page.doc, epoch: epoch)
+        store(Self.indexUrl, page.html, epoch: epoch)
         return ForumParser.parseIndex(page.doc, url: Self.indexUrl)
     }
 
@@ -418,12 +427,13 @@ public actor ForumClient {
     }
 
     private func fetchTopicPage(_ url: String) async throws -> TopicPage {
+        let epoch = sessionEpoch
         let fetched = try await forumPage(url)
         let page = try ForumParser.parseTopic(fetched.doc, url: url)
-        track(fetched.doc)
+        track(fetched.doc, epoch: epoch)
         if !page.posts.isEmpty {
-            store(url, fetched.html)
-            if page.page >= page.totalPages { store(lastPageKey(url), fetched.html) }
+            store(url, fetched.html, epoch: epoch)
+            if page.page >= page.totalPages { store(lastPageKey(url), fetched.html, epoch: epoch) }
         }
         return page
     }
@@ -565,11 +575,13 @@ public actor ForumClient {
 
     /// Reserve: avatar opzoeken via een bericht van jezelf in de zoekfunctie.
     private func lookupAvatar(_ username: String) async {
+        let epoch = sessionEpoch
         var c = URLComponents(string: Self.searchUrlBase)!
         c.queryItems = [("query", ""), ("searchuser", username), ("exactname", "1"), ("titleonly", "0"),
                         ("searchdate", "all"), ("sortby", "lastpost"), ("order", "dec"), ("limit", "5")]
             .map { URLQueryItem(name: $0.0, value: $0.1) }
-        guard let html = try? await get(c.string!), let a = ForumParser.avatarOf(html, username: username) else { return }
+        guard let html = try? await get(c.string!), let a = ForumParser.avatarOf(html, username: username),
+              epoch == sessionEpoch else { return }
         update { $0.avatar = a }
     }
 
@@ -595,10 +607,16 @@ public actor ForumClient {
     private var sessionEpoch = 0
 
     private func checkEpoch(_ epoch: Int) throws {
-        if epoch != sessionEpoch { throw ForumError("Uitgelogd tijdens het ophalen") }
+        guard epoch != sessionEpoch else { return }
+        // Een laat antwoord van na het uitloggen kan al een cookie hebben gezet (dat doet URLSession zelf).
+        // Is er niemand meer ingelogd, dan die meteen weer weg (hertoets M-05).
+        if credentials.load() == nil && !status.loggedIn { cookies.clear() }
+        throw ForumError("Uitgelogd tijdens het ophalen")
     }
 
-    public func logout() {
+    /// Uitloggen (veiligheidsreview M-05, hertoets 2): nieuw sessienummer, alles wissen, en daarna alle
+    /// lopende verzoeken afbreken. Een antwoord van een oud verzoek kan niets meer terugzetten.
+    public func logout() async {
         sessionEpoch += 1
         // Vooruit ophalen stoppen en wat al klaarstond vergeten.
         listPrefetch.values.forEach { $0.cancel() }
@@ -609,6 +627,7 @@ public actor ForumClient {
         cache?.clear()
         credentials.clear()
         update { $0 = ForumStatus() }
+        for task in await session.allTasks { task.cancel() }
     }
 
     // MARK: - Privéberichten (uddeIM)
@@ -659,9 +678,10 @@ public actor ForumClient {
         if copyToMe { fields.append(("copytome", "1")) }
         fields += [("addccinfo", "1"), ("reply", "Verstuur")]
         let (body, type) = Self.multipart(fields, files: [])
+        let epoch = sessionEpoch
         let (html, _) = try await post(form.postUrl, body: body, contentType: type)
         if let err = ForumParser.pmSendError(html, sentText: text) { throw ForumError(err) }
-        track(html)
+        track(html, epoch: epoch)
     }
 
     public func pmDelete(_ id: String, box: PmBox) async throws {
@@ -756,9 +776,10 @@ public actor ForumClient {
                    ("message", ForumText.forForum(text).text)]
         let files = uploads.enumerated().map { (name: "kattachment\($0.offset + 1)", upload: $0.element) }
         let (body, type) = Self.multipart(fields, files: files)
+        let epoch = sessionEpoch
         let (result, finalUrl) = try await post(form.postUrl, body: body, contentType: type)
         guard succeeded(result) else { throw ForumError(ForumParser.pageError(result) ?? "Bericht niet geplaatst") }
-        rememberPosted(result, finalUrl: finalUrl, focusPost: focusPost)
+        rememberPosted(result, finalUrl: finalUrl, focusPost: focusPost, epoch: epoch)
         return finalUrl
     }
 
@@ -766,15 +787,15 @@ public actor ForumClient {
 
     /// Na versturen stuurt het forum je door naar het onderwerp en geeft die pagina meteen mee.
     /// Die wordt bewaard, zodat het onderwerp hem kan tonen zonder opnieuw op te halen.
-    private func rememberPosted(_ html: String, finalUrl: String, focusPost: String?) {
+    private func rememberPosted(_ html: String, finalUrl: String, focusPost: String?, epoch: Int) {
         guard let page = try? ForumParser.parseTopic(html, url: finalUrl), !page.posts.isEmpty else { return }
         let anchor = finalUrl.after("#", fallback: "")
         let focus = focusPost
             ?? (page.posts.contains { $0.id == anchor } ? anchor : nil)
             ?? page.posts.max { (Int($0.id) ?? 0) < (Int($1.id) ?? 0) }?.id
-        track(html)
-        store(finalUrl, html)
-        if page.page >= page.totalPages { store(lastPageKey(finalUrl), html) }
+        track(html, epoch: epoch)
+        store(finalUrl, html, epoch: epoch)
+        if page.page >= page.totalPages { store(lastPageKey(finalUrl), html, epoch: epoch) }
         posted = Posted(topicBase: ForumParser.baseTopicUrl(finalUrl), page: page, focusPost: focus)
     }
 

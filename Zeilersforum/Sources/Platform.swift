@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftUI
 #if os(iOS)
 import UIKit
@@ -81,9 +82,19 @@ func copyToClipboard(_ text: String) {
 
 /// Verkleint een foto tot max. 1024 px aan de lange kant (het forum verkleint zelf ook tot 1024),
 /// zet hem rechtop en maakt er een JPEG van.
+/// Grootste foto die de app wil inlezen, als bestand en in beeldpunten (hertoets M-03/M-04).
+let maxPhotoBytes = 50_000_000
+let maxPhotoPixels = 200_000_000
+
 func compressPhoto(_ data: Data) -> Data? {
     #if os(iOS)
-    guard let image = UIImage(data: data) else { return nil }
+    // Eerst de grootte en de afmetingen nakijken, vóórdat de foto wordt uitgepakt.
+    guard data.count <= maxPhotoBytes,
+          let src = CGImageSourceCreateWithData(data as CFData, nil),
+          let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+          let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int,
+          w > 0, h > 0, w * h <= maxPhotoPixels,
+          let image = UIImage(data: data) else { return nil }
     let maxSide: CGFloat = 1024
     let size = image.size
     let scale = min(1, maxSide / max(size.width, size.height))
