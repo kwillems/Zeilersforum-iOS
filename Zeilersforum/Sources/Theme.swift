@@ -64,6 +64,8 @@ enum ZfToken: Sendable {
     case accent, onAccent
     /// Zachte vlakjes (zoals het aantal reacties bij Clean) en de tekst daarop.
     case chip, onChip
+    /// Links in berichten. In Lime niet het inktzwarte accent (dan zie je ze niet), maar blauw; in het donker limoengeel.
+    case link
 
     func pair(_ style: AppStyle) -> ZfPair {
         switch style {
@@ -82,7 +84,7 @@ enum ZfToken: Sendable {
             case .separator: ZfPair(0xD9DFE5, 0x2B3035)
             case .sticky: ZfPair(0xFFFFCC, 0x3A3020)
             case .count: ZfPair(0x999999, 0x959BA1)
-            case .accent: ZfPair(0x457296, 0xA9CBEA)
+            case .accent, .link: ZfPair(0x457296, 0xA9CBEA)
             case .onAccent: ZfPair(0xFFFFFF, 0x0E2E47)
             case .chip: ZfPair(0xE1ECF5, 0x34597A)
             case .onChip: ZfPair(0x173A56, 0xE1ECF5)
@@ -91,7 +93,7 @@ enum ZfToken: Sendable {
             switch self {
             case .bar, .background, .tab: ZfPair(0xFBF8FF, 0x121318)
             case .onBar, .title, .text: ZfPair(0x1B1B21, 0xE4E1E9)
-            case .onTab, .accent: ZfPair(0x515B92, 0xBAC3FF)
+            case .onTab, .accent, .link: ZfPair(0x515B92, 0xBAC3FF)
             case .row, .sticky: ZfPair(0xF5F2FA, 0x1B1B21)
             case .secondary, .count: ZfPair(0x46464F, 0xC7C5D0)
             case .outline: ZfPair(0x767680, 0x90909A)
@@ -109,6 +111,7 @@ enum ZfToken: Sendable {
             case .outline: ZfPair(0x8E8E8E, 0x6E6E6E)
             case .separator: ZfPair(0xE4E2DC, 0x242424)
             case .accent: ZfPair(0x111111, 0xD4F53C)
+            case .link: ZfPair(0x1F5FA8, 0xD4F53C)
             case .onAccent: ZfPair(0xFFFFFF, 0x111111)
             case .chip: ZfPair(0xE3E1DA, 0x1F1F1F)
             case .onChip: ZfPair(0x111111, 0xF2F2F2)
@@ -142,6 +145,8 @@ struct ZfColor: ShapeStyle {
     /// Het accent: het blauw van het forum bij Classic.
     static var zfBlue: ZfColor { .init(token: .accent) }
     static var zfOnAccent: ZfColor { .init(token: .onAccent) }
+    /// Links in berichten (gelijk aan het accent, behalve in Lime).
+    static var zfLink: ZfColor { .init(token: .link) }
     static var zfChip: ZfColor { .init(token: .chip) }
     static var zfOnChip: ZfColor { .init(token: .onChip) }
 }

@@ -126,7 +126,8 @@ public enum RichText {
         if !s.intent.isEmpty { a.inlinePresentationIntent = s.intent }
         if s.underline { a.underlineStyle = .single }
         if s.strike { a.strikethroughStyle = .single }
-        if let l = s.link { a.link = l }
+        // Links onderstreept, zoals in de Android-app: alleen met kleur zijn ze niet in elke stijl herkenbaar.
+        if let l = s.link { a.link = l; a.underlineStyle = .single }
         if let c = s.color { a.foregroundColor = c }
         if s.scale != 1 { a.font = .system(size: 17 * s.scale) }
         b.current.append(a)

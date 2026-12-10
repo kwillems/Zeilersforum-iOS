@@ -9,6 +9,10 @@ struct BlocksView: View {
     var depth = 0
 
     var body: some View {
+        content.tint(ZfColor.zfLink)
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 switch block {
