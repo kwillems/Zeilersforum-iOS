@@ -529,6 +529,42 @@ public enum ForumParser {
         return PmPage(items: items, page: current, totalPages: max(current, pages), total: total)
     }
 
+    /// De prullenbak van uddeIM: per rij "< naam" (ontvangen) of "> naam" (verstuurd), de eerste woorden,
+    /// wanneer verwijderd, en een link "terug zetten" (task=restore&messageid=…). Lezen kan pas na terugzetten.
+    /// Zelfde als ForumParser.parsePmTrash in de Android-app.
+    public static func parsePmTrash(_ html: String, url: String) throws -> PmPage {
+        let doc = parseDoc(html, url)
+        if doc.one("#uddeim") == nil {
+            if doc.one("input[name=passwd]") != nil { throw NotLoggedInError() }
+            throw ForumError(pageError(html) ?? "Prullenbak niet gevonden")
+        }
+        let idRe = regex(#"messageid=(\d+)"#)
+        let items: [PmSummary] = doc.all("#uddeim-overview tr").compactMap { tr in
+            guard let restore = tr.one("a[href*=task=restore]"),
+                  let id = idRe.group(1, in: restore.at("href")) else { return nil }
+            let tds = tr.children().array().filter { $0.tagName() == "td" }
+            let td: (Int) -> Element? = { $0 < tds.count ? tds[$0] : nil }
+            let who = td(1)?.one("a")
+            let raw = (who?.txt ?? td(1)?.txt ?? "").trimmed
+            var partner = raw
+            if partner.hasPrefix("<") || partner.hasPrefix(">") { partner = String(partner.dropFirst()).trimmed }
+            return PmSummary(
+                id: id,
+                partner: partner,
+                partnerUrl: who.map { fixUrl($0.abs("href")) },
+                partnerOnline: td(1)?.one("img[src*=icon_online]") != nil,
+                preview: (td(2)?.txt ?? "").trimmed,
+                date: (td(3)?.txt ?? "").trimmed,
+                unread: tr.one("img[src*='/new_im']") != nil,
+                sent: raw.hasPrefix(">")
+            )
+        }
+        let nav = doc.one("#uddeim-pagenav")
+        let current = Int(nav?.one("span.pagenav")?.txt ?? "") ?? 1
+        let pages = nav?.all(".pagenav").compactMap { Int($0.txt) }.max() ?? 1
+        return PmPage(items: items, page: current, totalPages: max(current, pages), total: items.count)
+    }
+
     public static func parsePm(_ html: String, url: String) throws -> PmMessage {
         let doc = parseDoc(html, url)
         guard let header = doc.one("div.uddeim-messageheader") else {

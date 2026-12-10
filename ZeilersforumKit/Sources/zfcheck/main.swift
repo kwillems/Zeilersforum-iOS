@@ -399,6 +399,32 @@ section("Verwijderde berichten (moderators)") { _ in
     check(posts.map(\.deleted) == [false, true], "verwijderd herkend: \(posts.map(\.deleted))")
 }
 
+section("Prullenbak privéberichten") { _ in
+    // Nagebootst met dezelfde opbouw als de echte pagina (zonder echte namen); gelijk aan de Android-test.
+    let pm = "https://zeilersforum.nl/index.php/component/uddeim/"
+    let html = """
+        <div id="uddeim"><div id="uddeim-overview"><table>
+        <tr><th>&nbsp;</th><th>Van / Aan</th><th>Bericht</th><th>Verwijderd</th><th>&nbsp;</th></tr>
+        <tr class="sectiontableentry1"><td><img src="/images/nonew_im.gif"></td>
+          <td><a href="/index.php/mijn-gegevens-mijn-menu-21/lid-a">&lt; LidA</a>&nbsp;<img src="/x/icon_offline.gif"></td>
+          <td>Eerste woorden van...</td><td>10 Dec 26, 12:03</td>
+          <td><a href="\(pm)?task=restore&amp;Itemid=0&amp;limit=20&amp;messageid=111&amp;start=0"><img alt="terug zetten"></a></td></tr>
+        <tr class="sectiontableentry2"><td><img src="/images/nonew_im.gif"></td>
+          <td><a href="/index.php/mijn-gegevens-mijn-menu-21/lid-b">&gt; LidB</a>&nbsp;<img src="/x/icon_online.gif"></td>
+          <td>Graag gedaan!</td><td>10 Dec 26, 14:49</td>
+          <td><a href="\(pm)?task=restore&amp;Itemid=0&amp;limit=20&amp;messageid=222&amp;start=0"><img alt="terug zetten"></a></td></tr>
+        </table></div></div>
+        """
+    let p = try ForumParser.parsePmTrash(html, url: pm + "?task=trashcan")
+    check(p.items.map(\.id) == ["111", "222"], "ids: \(p.items.map(\.id))")
+    check(p.items.map(\.partner) == ["LidA", "LidB"], "namen: \(p.items.map(\.partner))")
+    check(p.items.map(\.sent) == [false, true], "richting: \(p.items.map(\.sent))")
+    check(p.items.map(\.partnerOnline) == [false, true], "online")
+    check(p.items.last?.preview == "Graag gedaan!", "eerste woorden")
+    check(p.items.first?.date == "10 Dec 26, 12:03", "datum")
+    check(p.items.first?.partnerUrl?.hasSuffix("/lid-a") == true, "link naar lid")
+}
+
 section("Adressen") { _ in
     check(ForumParser.isTopicUrl("http://www.zeilersforum.nl/index.php/forum-hoofdmenu-37/82-algemene/611296-winterklaar-maken?start=25#123"), "onderwerp herkend")
     check(!ForumParser.isTopicUrl(categoryUrl), "categorie is geen onderwerp")

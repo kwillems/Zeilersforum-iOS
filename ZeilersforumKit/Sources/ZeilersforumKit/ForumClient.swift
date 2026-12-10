@@ -592,9 +592,15 @@ public actor ForumClient {
     // MARK: - Privéberichten (uddeIM)
 
     public func pmList(_ box: PmBox, page: Int) async throws -> PmPage {
-        let task = box == .inbox ? "inbox" : "outbox"
+        let task = switch box { case .inbox: "inbox"; case .outbox: "outbox"; case .trash: "trashcan" }
         let url = "\(Self.pmUrl)?task=\(task)" + (page > 1 ? "&limit=20&start=\((page - 1) * 20)" : "")
-        return try ForumParser.parsePmList(try await getLoggedIn(url), url: url)
+        let html = try await getLoggedIn(url)
+        return box == .trash ? try ForumParser.parsePmTrash(html, url: url) : try ForumParser.parsePmList(html, url: url)
+    }
+
+    /// Zet een bericht uit de prullenbak terug in postvak in of verzonden (zoals "terug zetten" op de site).
+    public func pmRestore(_ id: String) async throws {
+        _ = try await getLoggedIn("\(Self.pmUrl)?task=restore&messageid=\(id)&limit=20&start=0")
     }
 
     private static func pmMessageUrl(_ id: String, _ box: PmBox) -> String {

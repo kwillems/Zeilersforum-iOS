@@ -46,6 +46,8 @@ struct MessagesView: View {
     @State private var pendingTask: Task<Void, Never>?
     @State private var banner: String?
     @State private var deleteError: String?
+    /// Korte melding na terugzetten uit de prullenbak.
+    @State private var restoredBanner: String?
 
     private static func key(_ id: String, _ box: PmBox) -> String { "\(box):\(id)" }
 
@@ -58,9 +60,16 @@ struct MessagesView: View {
 
     var body: some View {
         List {
+            if box == .trash && !shown.isEmpty {
+                Text("Verwijderde berichten blijven hier 48 uur staan. Om een bericht te lezen, zet je het terug.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .listRowSeparator(.hidden)
+            }
             ForEach(shown) { m in
                 Group {
-                    if selecting {
+                    if box == .trash {
+                        TrashRow(item: m) { restore(m) }
+                    } else if selecting {
                         let on = selection.contains(m.id)
                         Button {
                             if on { selection.remove(m.id) } else { selection.insert(m.id) }
@@ -82,7 +91,11 @@ struct MessagesView: View {
                     }
                 }
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                    Button(role: .destructive) { delete([m.id]) } label: { Label("Verwijder", systemImage: "trash") }
+                    if box == .trash {
+                        Button { restore(m) } label: { Label("Zet terug", systemImage: "arrow.uturn.backward") }.tint(ZfColor.zfBlue)
+                    } else {
+                        Button(role: .destructive) { delete([m.id]) } label: { Label("Verwijder", systemImage: "trash") }
+                    }
                 }
                 .onAppear { if isNearEnd(m.id, in: items.map(\.id), ahead: 10) { Task { await loadMore() } } }
             }
@@ -94,6 +107,7 @@ struct MessagesView: View {
             Picker("Postvak", selection: $box) {
                 Text("Postvak in").tag(PmBox.inbox)
                 Text("Verzonden").tag(PmBox.outbox)
+                Text("Prullenbak").tag(PmBox.trash)
             }
             .pickerStyle(.segmented)
             .readingColumn()
@@ -105,7 +119,10 @@ struct MessagesView: View {
             if shown.isEmpty {
                 if let error { ErrorView(message: error) { Task { await reload() } } }
                 else if loading { ProgressView() }
-                else if page > 0 { ContentUnavailableView("Geen berichten", systemImage: "envelope.open") }
+                else if page > 0 {
+                    if box == .trash { ContentUnavailableView("De prullenbak is leeg", systemImage: "trash") }
+                    else { ContentUnavailableView("Geen berichten", systemImage: "envelope.open") }
+                }
             }
         }
         .overlay(alignment: .bottom) {
@@ -115,7 +132,17 @@ struct MessagesView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .overlay(alignment: .bottom) {
+            if let restoredBanner, banner == nil {
+                Text(restoredBanner).font(.subheadline).foregroundStyle(.white)
+                    .padding(.horizontal, 18).padding(.vertical, 12)
+                    .background(Color.black.opacity(0.85), in: Capsule())
+                    .padding(.bottom, 12)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
         .animation(.easeOut(duration: 0.2), value: banner)
+        .animation(.easeOut(duration: 0.2), value: restoredBanner)
         .navigationTitle("Privéberichten")
         .toolbar {
             // Zoals in Mail en Foto's: "Selecteer" rechtsboven; tijdens het selecteren links "Selecteer alles",
@@ -137,7 +164,9 @@ struct MessagesView: View {
             } else {
                 ToolbarItemGroup(placement: .primaryAction) {
                     Button { compose = .pmNew(to: nil) } label: { Label("Nieuw bericht", systemImage: "square.and.pencil") }
-                    Button("Selecteer") { withAnimation { selecting = true } }.disabled(shown.isEmpty)
+                    if box != .trash {
+                        Button("Selecteer") { withAnimation { selecting = true } }.disabled(shown.isEmpty)
+                    }
                 }
             }
         }
@@ -187,6 +216,23 @@ struct MessagesView: View {
         banner = nil
     }
 
+    /// Prullenbak: een bericht terugzetten in postvak in of verzonden.
+    private func restore(_ m: PmSummary) {
+        let key = Self.key(m.id, .trash)
+        withAnimation { _ = pending.insert(key) }
+        banner = nil
+        Task {
+            do {
+                try await app.client.pmRestore(m.id)
+                restoredBanner = m.sent ? "Teruggezet in verzonden" : "Teruggezet in postvak in"
+            } catch { deleteError = describe(error) }
+            await reload()
+            pending.remove(key)
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            restoredBanner = nil
+        }
+    }
+
     /// Een verwijdering die nog wacht, nu meteen uitvoeren (bij een nieuwe verwijdering of weggaan).
     private func commitPending() {
         let batch = pendingBatch
@@ -225,6 +271,25 @@ struct MessagesView: View {
             items += p.items.filter { !known.contains($0.id) }
             page = p.page; totalPages = p.totalPages
         }
+    }
+}
+
+/// Eén regel in de prullenbak: van of aan wie, de eerste woorden, wanneer verwijderd, en "Zet terug".
+private struct TrashRow: View {
+    let item: PmSummary
+    let restore: () -> Void
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text((item.sent ? "Aan " : "Van ") + item.partner).font(.subheadline.weight(.semibold))
+                Text(item.preview).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                Text("Verwijderd \(item.date)").font(.caption).foregroundStyle(.tertiary)
+            }
+            Spacer()
+            Button("Zet terug", action: restore).buttonStyle(.bordered).font(.subheadline)
+        }
+        .padding(.vertical, 2)
     }
 }
 

@@ -201,7 +201,8 @@ public struct TopicPage: Sendable {
 
 // MARK: - Privéberichten (uddeIM)
 
-public enum PmBox: Sendable { case inbox, outbox }
+/// Postvak in, verzonden, of de prullenbak (verwijderde berichten, 48 uur bewaard op de site).
+public enum PmBox: Sendable { case inbox, outbox, trash }
 
 public struct PmSummary: Hashable, Sendable, Identifiable {
     public var id: String
@@ -213,6 +214,8 @@ public struct PmSummary: Hashable, Sendable, Identifiable {
     public var date: String
     /// Postvak in: nog niet gelezen. Verzonden: de ontvanger heeft het nog niet gelezen.
     public var unread: Bool
+    /// Prullenbak: dit bericht heb ik zelf verstuurd (aan `partner`); anders ontvangen (van `partner`).
+    public var sent: Bool = false
 }
 
 public struct PmPage: Sendable {
