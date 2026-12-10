@@ -462,6 +462,17 @@ section("Veiligheid: links en thuisnetwerk (ronde 3)") { _ in
     }
 }
 
+// Async eerst uitrekenen; section zelf is niet async.
+func byteStream(_ n: Int) -> AsyncStream<UInt8> {
+    AsyncStream { c in for _ in 0..<n { c.yield(0) }; c.finish() }
+}
+let limitSmall: Data?? = try? await collectAtMost(byteStream(1000), max: 1000)
+let limitBig: Data?? = try? await collectAtMost(byteStream(5000), max: 1000)
+section("Veiligheid: foto's begrensd (hertoets R-01)") { _ in
+    check(limitSmall??.count == 1000, "precies op de grens: gelezen")
+    check(limitBig != nil && limitBig! == nil, "groter dan de grens: geweigerd (ook zonder opgegeven grootte)")
+}
+
 section("Updatemelding: versie in de App Store") { _ in
     check(StoreVersion.isNewer("3.1.1", than: "3.1.0"), "3.1.1 nieuwer dan 3.1.0")
     check(StoreVersion.isNewer("3.1.10", than: "3.1.9"), "3.1.10 nieuwer dan 3.1.9")

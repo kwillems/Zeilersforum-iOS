@@ -62,8 +62,10 @@ final class ImagePipeline: @unchecked Sendable {
                 // Niets uit het eigen netwerk van de lezer (ook niet na een doorverwijzing), hooguit 25 MB.
                 let safe = ForumUrls.secureMedia(url)
                 guard let host = safe.host, !PrivateAddresses.hostIsPrivate(host),
-                      let (data, resp) = try? await Self.session.data(for: URLRequest(url: safe), delegate: MediaGuard()),
-                      (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true
+                      let (bytes, resp) = try? await Self.session.bytes(for: URLRequest(url: safe), delegate: MediaGuard()),
+                      (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
+                      // Ook zonder opgegeven grootte: stoppen bij 25 MB.
+                      let data = try? await collectAtMost(bytes, max: Int(MediaGuard.maxBytes))
                 else { return nil }
                 return Self.downsample(data, maxPixels: maxPixels)
             }

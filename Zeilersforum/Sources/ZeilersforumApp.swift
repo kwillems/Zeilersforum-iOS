@@ -47,6 +47,14 @@ final class AppModel {
 
     func markRead(_ topicId: String) { readAt[topicId] = Date() }
 
+    /// Uitloggen: inlog, cookies en opgeslagen pagina's wissen (ForumClient), en ook de opgeslagen foto's,
+    /// waaronder bijlagen uit het Clubhuis (hertoets, R-04).
+    func logout() async {
+        await client.logout()
+        URLCache.shared.removeAllCachedResponses()
+        ImagePipeline.shared.clear()
+    }
+
     init() {
         let client = client
         Task { [weak self] in

@@ -84,7 +84,7 @@ struct AccountAndSettingsButtons: ViewModifier {
             .sheet(isPresented: $showLogin) { LoginView() }
             .sheet(isPresented: $showSettings) { SettingsSheet() }
             .confirmationDialog("Uitloggen?", isPresented: $confirmLogout, titleVisibility: .visible) {
-                Button("Uitloggen", role: .destructive) { Task { await app.client.logout() } }
+                Button("Uitloggen", role: .destructive) { Task { await app.logout() } }
             } message: { Text("Je gebruikersnaam en wachtwoord worden van dit toestel gewist.") }
             .task { await app.client.ensureAvatar() }
     }
@@ -437,7 +437,7 @@ struct SettingsView: View {
             .presentationDetents([.medium, .large])
         }
         .confirmationDialog("Uitloggen?", isPresented: $confirmLogout, titleVisibility: .visible) {
-            Button("Uitloggen", role: .destructive) { Task { await app.client.logout() } }
+            Button("Uitloggen", role: .destructive) { Task { await app.logout() } }
         } message: { Text("Je gebruikersnaam en wachtwoord worden van dit toestel gewist.") }
     }
 
