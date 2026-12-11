@@ -97,11 +97,14 @@ final class CookieKeeper: @unchecked Sendable {
 final class PageCache: @unchecked Sendable {
     private let dir: URL
     private let maxFiles = 300
+    /// Alle pagina's samen hooguit 50 MB, en elke pagina hooguit 30 dagen (hertoets 3); gelijk aan Android.
+    private let maxBytes = 50 * 1024 * 1024
+    private let maxAge: TimeInterval = 30 * 24 * 60 * 60
 
     init(directory: URL) {
         dir = directory.appendingPathComponent("pages", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        // Opgeslagen pagina's (soms privéberichten of het Clubhuis) niet mee in de iCloud-back-up
+        // Opgeslagen pagina's (ingelogd, met persoonlijke gegevens) niet mee in de iCloud-back-up
         // (veiligheidsreview, N-02). Geldt voor de hele map, ook voor bestanden die er later bij komen.
         var url = dir
         var values = URLResourceValues()
@@ -116,7 +119,15 @@ final class PageCache: @unchecked Sendable {
         return dir.appendingPathComponent(String(h, radix: 16) + ".html")
     }
 
-    func get(_ key: String) -> String? { try? String(contentsOf: file(key), encoding: .utf8) }
+    func get(_ key: String) -> String? {
+        let f = file(key)
+        if let date = try? f.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+           Date().timeIntervalSince(date) > maxAge {
+            try? FileManager.default.removeItem(at: f)
+            return nil
+        }
+        return try? String(contentsOf: f, encoding: .utf8)
+    }
 
     func put(_ key: String, _ html: String) {
         try? html.write(to: file(key), atomically: true, encoding: .utf8)
@@ -134,15 +145,25 @@ final class PageCache: @unchecked Sendable {
         return files.reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
     }
 
+    /// Oude pagina's weg (hertoets 3), en daarna de oudste tot het aantal en de totale grootte binnen de grens zijn.
     private func trim() {
         let fm = FileManager.default
-        guard let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]),
-              files.count > maxFiles else { return }
-        let sorted = files.sorted {
-            let a = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            let b = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            return a < b
+        let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey]
+        guard let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys) else { return }
+        let now = Date()
+        var items: [(url: URL, date: Date, size: Int)] = []
+        for f in files {
+            let v = try? f.resourceValues(forKeys: Set(keys))
+            let date = v?.contentModificationDate ?? .distantPast
+            if now.timeIntervalSince(date) > maxAge { try? fm.removeItem(at: f); continue }
+            items.append((f, date, v?.fileSize ?? 0))
         }
-        sorted.prefix(files.count - maxFiles + 50).forEach { try? fm.removeItem(at: $0) }
+        items.sort { $0.date < $1.date }
+        var total = items.reduce(0) { $0 + $1.size }
+        while !items.isEmpty && (items.count > maxFiles || total > maxBytes) {
+            let oldest = items.removeFirst()
+            total -= oldest.size
+            try? fm.removeItem(at: oldest.url)
+        }
     }
 }

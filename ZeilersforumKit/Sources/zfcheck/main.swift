@@ -473,6 +473,20 @@ section("Veiligheid: foto's begrensd (hertoets R-01)") { _ in
     check(limitBig != nil && limitBig! == nil, "groter dan de grens: geweigerd (ook zonder opgegeven grootte)")
 }
 
+section("Forumlinks alleen naar onderwerpen (hertoets 3)") { _ in
+    // Gelijk aan SecurityRulesTest.deepLinksOnlyToForumPages in de Android-app.
+    let t = "https://zeilersforum.nl/index.php/forum-hoofdmenu-37/82-x/611296-y"
+    check(ForumUrls.readLink("http://www.zeilersforum.nl/index.php/forum-hoofdmenu-37/82-x/611296-y") == t, "oude link wordt https")
+    check(ForumUrls.readLink(t + "?task=delete&start=25&id=9#1712097") == t + "?start=25#1712097", "alleen start en anker blijven")
+    check(ForumUrls.readLink(t + "/unread?x=1#abc") == t + "/unread", "unread mag, rest weg")
+    for bad in ["https://zeilersforum.nl/index.php/privateberichten?task=restore&messageid=5",
+                t + "/reply", "https://zeilersforum.nl/index.php/forum-hoofdmenu-37/82-x",
+                "https://zeilersforum.nl/index.php/cb-logout", "https://evil.example" + "/index.php/forum-1/a/1-b",
+                "https://zeilersforum.nl:8443/index.php/forum-hoofdmenu-37/82-x/611296-y"] {
+        check(ForumUrls.readLink(bad) == nil, "geweigerd: \(bad)")
+    }
+}
+
 section("Uitloggen op het forum (review 3)") { _ in
     // Gelijk aan SessionAndRedirectTest.logoutFormIsFoundForMembersOnly in de Android-app.
     let member = """

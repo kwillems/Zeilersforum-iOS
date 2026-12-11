@@ -186,10 +186,12 @@ public actor ForumClient {
         return (data, resp)
     }
 
-    private func get(_ url: String, headers: [String: String] = [:]) async throws -> String {
+    private func get(_ url: String, headers: [String: String] = [:], epoch planned: Int? = nil) async throws -> String {
         // Oude forumlinks (http, www) eerst naar https://zeilersforum.nl; andere sites niet.
         guard let u = URL(string: ForumParser.fixUrl(url)), ForumUrls.isForum(u) else { throw ForumError("Alleen pagina's van zeilersforum.nl") }
-        let epoch = sessionEpoch
+        let epoch = planned ?? sessionEpoch
+        // Hoort het verzoek bij een eerdere sessie (bijvoorbeeld een uitgestelde actie), dan niet versturen.
+        try checkEpoch(epoch)
         var req = URLRequest(url: u)
         headers.forEach { req.setValue($1, forHTTPHeaderField: $0) }
         for attempt in 0..<2 {
@@ -329,13 +331,15 @@ public actor ForumClient {
     }
 
     /// Een pagina waarvoor je ingelogd moet zijn; logt zo nodig eerst automatisch in.
-    private func getLoggedIn(_ url: String) async throws -> String {
-        let epoch = sessionEpoch
-        var html = try await get(url)
+    private func getLoggedIn(_ url: String, epoch planned: Int? = nil) async throws -> String {
+        let epoch = planned ?? sessionEpoch
+        var html = try await get(url, epoch: epoch)
         var doc = parseDoc(html, url)
         if !ForumParser.isLoggedIn(doc) {
+            // Een actie die bij een eerdere sessie hoort, logt niet opnieuw in met het huidige account.
+            try checkEpoch(epoch)
             guard case .done = await tryAutoLogin(landing: nil) else { throw NotLoggedInError() }
-            html = try await get(url)
+            html = try await get(url, epoch: epoch)
             doc = parseDoc(html, url)
         }
         track(doc, epoch: epoch)
@@ -347,6 +351,8 @@ public actor ForumClient {
     /// Per account apart, zodat je na uitloggen niet ziet wat alleen voor leden is.
     private func cacheKey(_ url: String) -> String { (status.username ?? "-") + "|" + url.before("#") }
     /// Bewaart een pagina, maar alleen als er sinds het ophalen ([epoch]) niet is uitgelogd (hertoets M-05).
+    /// Ook ledenpagina's (zoals het Clubhuis) worden bewaard: beschermd door iOS, per account, gewist bij uitloggen,
+    /// niet in de iCloud-back-up, en hooguit 50 MB en 30 dagen. Bewuste keuze (hertoets 3).
     private func store(_ url: String, _ html: String, epoch: Int) {
         guard epoch == sessionEpoch else { return }
         cache?.put(cacheKey(url), html)
@@ -530,6 +536,8 @@ public actor ForumClient {
             pmPrefetch.values.forEach { $0.cancel() }
             listPrefetch = [:]; topicPrefetch = [:]; pmPrefetch = [:]; unreadLookups = [:]
             cache?.clear()
+            posted = nil
+            onSessionWipe?()
         }
         // Wordt er uitgelogd terwijl deze inlog loopt, dan bewaart hij aan het eind niets (review 3).
         let epoch = sessionEpoch
@@ -639,24 +647,52 @@ public actor ForumClient {
         throw ForumError("Uitgelogd tijdens het ophalen")
     }
 
-    /// Ook op het forum zelf uitloggen, zodat de sessie en het "onthoud mij"-token daar ongeldig worden (review 3).
-    /// Hooguit een paar seconden; lukt het niet (geen internet, geen formulier), dan gaat het uitloggen in de app
-    /// gewoon door. true = het forum ziet je daarna als gast.
-    public func logoutOnServer() async -> Bool {
-        guard status.loggedIn || credentials.load() != nil else { return false }
-        let attempt = Task { () -> Bool in
-            var form = (try? await self.get(Self.loginFormUrl)).flatMap(ForumParser.logoutForm)
-            if form == nil { form = (try? await self.get("\(Self.base)/")).flatMap(ForumParser.logoutForm) }
-            guard let (action, fields) = form else { return false }
-            let target = ForumUrls.formAction(action, fallback: "\(Self.base)/index.php/cb-login")
-            guard let (result, _) = try? await self.post(target, body: Self.formEncode(fields),
-                                                         contentType: "application/x-www-form-urlencoded") else { return false }
-            return !ForumParser.isLoggedIn(result)
+    /// Uitloggen, in twee stappen (review 3, hertoets 3):
+    /// 1. meteen alles op het toestel wissen ([logout]), zodat de app direct uitgelogd is;
+    /// 2. daarna, met een kopie van de cookies van zojuist, ook op het forum uitloggen, zodat de sessie en het
+    ///    "onthoud mij"-token daar ongeldig worden. Met een harde grens van 6 seconden; lukt het niet, dan blijft
+    ///    het bij stap 1.
+    /// Geeft terug wat er op het forum gebeurde: "gelukt" alleen als het forum daarna het inlogformulier toont.
+    @discardableResult
+    public func logoutEverywhere() async -> String {
+        let hadSession = status.loggedIn || credentials.load() != nil
+        let snapshot = (HTTPCookieStorage.shared.cookies ?? []).filter { $0.domain.contains(ForumUrls.host) }
+        await logout()
+        guard hadSession, !snapshot.isEmpty else { return "niet ingelogd" }
+        return await Self.logoutOnServer(snapshot)
+    }
+
+    /// Stap 2 van [logoutEverywhere]: een eigen, kortlevende verbinding met alleen de kopie van de cookies.
+    private static func logoutOnServer(_ snapshot: [HTTPCookie]) async -> String {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForResource = 6
+        config.httpAdditionalHeaders = ["User-Agent": userAgent, "Accept-Language": "nl-NL,nl;q=0.9"]
+        config.httpCookieAcceptPolicy = .always
+        snapshot.forEach { config.httpCookieStorage?.setCookie($0) }
+        let http = URLSession(configuration: config, delegate: ForumOnlyRedirects(), delegateQueue: nil)
+        defer { http.invalidateAndCancel() }
+        func fetch(_ req: URLRequest) async throws -> String {
+            guard ForumUrls.isForum(req.url) else { throw ForumError("Alleen pagina's van zeilersforum.nl") }
+            let (bytes, resp) = try await http.bytes(for: req)
+            guard (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? false,
+                  let data = try await collectAtMost(bytes, max: maxPageBytes) else { throw ForumError("Mislukt") }
+            return String(decoding: data, as: UTF8.self)
         }
-        let timeout = Task { try? await Task.sleep(nanoseconds: 6_000_000_000); attempt.cancel() }
-        let ok = await attempt.value
-        timeout.cancel()
-        return ok
+        do {
+            let page = try await fetch(URLRequest(url: URL(string: loginFormUrl)!))
+            guard let (action, fields) = ForumParser.logoutForm(page) else { return "geen uitlogformulier gevonden" }
+            let target = ForumUrls.formAction(action, fallback: "\(base)/index.php/cb-login")
+            var req = URLRequest(url: URL(string: target)!)
+            req.httpMethod = "POST"
+            req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            req.httpBody = formEncode(fields)
+            let result = try await fetch(req)
+            // Alleen "gelukt" als het forum ons daarna duidelijk als gast ziet: het inlogformulier staat er weer.
+            let after = ForumParser.loginForm(result) != nil ? result : try await fetch(URLRequest(url: URL(string: loginFormUrl)!))
+            return ForumParser.loginForm(after) != nil && !ForumParser.isLoggedIn(after) ? "gelukt" : "verstuurd, maar niet bevestigd"
+        } catch {
+            return "fout"
+        }
     }
 
     /// Uitloggen (veiligheidsreview M-05, hertoets 2): nieuw sessienummer, alles wissen, en daarna alle
@@ -672,6 +708,8 @@ public actor ForumClient {
         cache?.clear()
         credentials.clear()
         update { $0 = ForumStatus() }
+        posted = nil
+        onSessionWipe?()
         for task in await session.allTasks { task.cancel() }
     }
 
@@ -729,10 +767,20 @@ public actor ForumClient {
         track(html, epoch: epoch)
     }
 
-    public func pmDelete(_ id: String, box: PmBox) async throws {
+    /// Wordt aangeroepen als een sessie eindigt (uitloggen of ander account): de app wist dan ook de opgeslagen
+    /// foto's en breekt lopende foto-verzoeken af (hertoets 3).
+    private var onSessionWipe: (@Sendable () -> Void)?
+    public func setOnSessionWipe(_ f: @escaping @Sendable () -> Void) { onSessionWipe = f }
+
+    /// Het huidige sessienummer, om een uitgestelde actie aan dit account te koppelen (hertoets 3).
+    public func currentSession() -> Int { sessionEpoch }
+
+    /// Verwijdert een privébericht. [session]: de sessie waarin het verwijderen werd gepland (vegen, met
+    /// "Zet terug"). Is er sindsdien uitgelogd of van account gewisseld, dan gaat er niets naar het forum.
+    public func pmDelete(_ id: String, box: PmBox, session: Int? = nil) async throws {
         let url = box == .inbox ? "\(Self.pmUrl)?task=delete&messageid=\(id)&ret=top"
             : "\(Self.pmUrl)?task=deletefromoutbox&messageid=\(id)&limit=20&start=0"
-        _ = try await getLoggedIn(url)
+        _ = try await getLoggedIn(url, epoch: session)
     }
 
     // MARK: - Reageren, nieuw onderwerp, bewerken
@@ -841,6 +889,7 @@ public actor ForumClient {
         track(html, epoch: epoch)
         store(finalUrl, html, epoch: epoch)
         if page.page >= page.totalPages { store(lastPageKey(finalUrl), html, epoch: epoch) }
+        guard epoch == sessionEpoch else { return }
         posted = Posted(topicBase: ForumParser.baseTopicUrl(finalUrl), page: page, focusPost: focus)
     }
 

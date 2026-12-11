@@ -44,6 +44,8 @@ struct MessagesView: View {
     @State private var pending = Set<String>()
     @State private var pendingBatch: [(id: String, box: PmBox)] = []
     @State private var pendingTask: Task<Void, Never>?
+    /// De sessie waarin de wachtende verwijdering werd gepland (hertoets 3).
+    @State private var pendingSession: Task<Int, Never>?
     @State private var banner: String?
     @State private var deleteError: String?
     /// Korte melding na terugzetten uit de prullenbak.
@@ -200,13 +202,16 @@ struct MessagesView: View {
         let target = box ?? self.box
         let batch = ids.map { (id: $0, box: target) }
         pendingBatch = batch
+        // De sessie waarin dit werd gepland; na uitloggen of wisselen gaat het niet meer door (hertoets 3).
+        let planned = Task { await app.client.currentSession() }
         withAnimation { pending.formUnion(batch.map { Self.key($0.id, $0.box) }) }
         banner = ids.count == 1 ? "Bericht verwijderd" : "\(ids.count) berichten verwijderd"
         pendingTask = Task {
             try? await Task.sleep(nanoseconds: 5_000_000_000)
             if Task.isCancelled { return }
-            await commit(batch)
+            await commit(batch, session: await planned.value)
         }
+        pendingSession = planned
     }
 
     private func undoDelete() {
@@ -238,14 +243,15 @@ struct MessagesView: View {
         let batch = pendingBatch
         guard !batch.isEmpty else { return }
         pendingTask?.cancel(); pendingTask = nil
-        Task { await commit(batch) }
+        let planned = pendingSession
+        Task { await commit(batch, session: await planned?.value) }
     }
 
-    private func commit(_ batch: [(id: String, box: PmBox)]) async {
+    private func commit(_ batch: [(id: String, box: PmBox)], session: Int?) async {
         if pendingBatch.map(\.id) == batch.map(\.id) { pendingBatch = []; banner = nil }
         var failed: String?
         for b in batch {
-            do { try await app.client.pmDelete(b.id, box: b.box) } catch { failed = describe(error) }
+            do { try await app.client.pmDelete(b.id, box: b.box, session: session) } catch { failed = describe(error) }
         }
         await reload()
         pending.subtract(batch.map { Self.key($0.id, $0.box) })

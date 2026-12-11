@@ -33,6 +33,29 @@ public enum ForumUrls {
     }
 }
 
+extension ForumUrls {
+    /// Een forumlink (uit een bericht) die in de app mag openen: alleen een **onderwerp** om te lezen
+    /// (/index.php/forum-…/…/123-titel, eventueel /unread). Van het adres blijven alleen ?start= (de pagina) en een
+    /// berichtnummer als #anker over; andere parameters gaan weg. Zo kan een link de app niet met jouw inlog een
+    /// actie laten uitvoeren (hertoets 3). Gelijk aan ForumUrls.deepLink in de Android-app. Anders nil.
+    public static func readLink(_ raw: String) -> String? {
+        guard let c = URLComponents(string: raw), let scheme = c.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              isForumHost(c.host), c.user == nil, c.password == nil,
+              c.port == nil || c.port == (scheme == "https" ? 443 : 80) else { return nil }
+        let segs = c.path.split(separator: "/").map(String.init)
+        guard segs.count >= 3, segs[0] == "index.php", segs[1].hasPrefix("forum-") else { return nil }
+        let topic = segs.last == "unread" ? Array(segs.dropLast()) : segs
+        guard topic.count >= 4, let last = topic.last, last.range(of: #"^\d+-[^/]*$"#, options: .regularExpression) != nil else { return nil }
+        var out = URLComponents()
+        out.scheme = "https"; out.host = host; out.percentEncodedPath = c.percentEncodedPath
+        if let start = c.queryItems?.first(where: { $0.name == "start" })?.value, !start.isEmpty, start.allSatisfy(\.isNumber) {
+            out.queryItems = [URLQueryItem(name: "start", value: start)]
+        }
+        if let f = c.fragment, !f.isEmpty, f.allSatisfy(\.isNumber) { out.fragment = f }
+        return out.string
+    }
+}
+
 /// Soorten links die de app mag openen (veiligheidsreview, N-01). Een link in een bericht kan ook tel:, sms:,
 /// itms-services: of de eigen link van een andere app zijn; die opent de app niet. Gelijk aan ForumLinks.isSafe
 /// in de Android-app.

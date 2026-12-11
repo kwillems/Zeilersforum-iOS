@@ -50,15 +50,24 @@ final class AppModel {
     /// Uitloggen: inlog, cookies en opgeslagen pagina's wissen (ForumClient), en ook de opgeslagen foto's,
     /// waaronder bijlagen uit het Clubhuis (hertoets, R-04).
     func logout() async {
-        // Eerst op het forum uitloggen (sessie en "onthoud mij" ongeldig), dan alles op het toestel wissen.
-        _ = await client.logoutOnServer()
-        await client.logout()
-        URLCache.shared.removeAllCachedResponses()
-        ImagePipeline.shared.clear()
+        // Meteen op het toestel uitloggen, daarna ook op het forum (sessie en "onthoud mij" ongeldig).
+        // De foto's wist ForumClient zelf via onSessionWipe (ook bij wisselen van account).
+        let result = await client.logoutEverywhere()
+        // Alleen in de testversie (installeer-op-ipad.sh): laten zien of het forum mee uitlogde.
+        if Bundle.main.bundleIdentifier?.hasSuffix(".test") == true { testNotice = "Uitloggen op het forum: \(result)" }
     }
+
+    /// Alleen in de testversie: een korte melding voor wie test (zie [logout]).
+    var testNotice: String?
 
     init() {
         let client = client
+        // Sessie voorbij (uitloggen of ander account): opgeslagen foto's weg en lopende foto-verzoeken afbreken.
+        Task { await client.setOnSessionWipe {
+            ImagePipeline.session.getAllTasks { $0.forEach { $0.cancel() } }
+            URLCache.shared.removeAllCachedResponses()
+            ImagePipeline.shared.clear()
+        } }
         Task { [weak self] in
             for await s in await client.statusUpdates() { self?.status = s }
         }
@@ -89,6 +98,11 @@ struct RootView: View {
 
     enum Tab: Hashable { case recent, forum, search, mine, messages }
 
+    /// Alleen in de testversie: de melding na het uitloggen (zie AppModel.testNotice).
+    private var testNoticeShown: Binding<Bool> {
+        Binding(get: { app.testNotice != nil }, set: { if !$0 { app.testNotice = nil } })
+    }
+
     var body: some View {
         TabView(selection: $tab) {
             Group {
@@ -111,6 +125,9 @@ struct RootView: View {
             }
             .environment(\.selectTab, { tab = $0 })
         }
+        .alert("Testversie", isPresented: testNoticeShown) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(app.testNotice ?? "") }
         .tabBarAtBottom()
         .overlay(alignment: .bottom) {
             // Lime: geen gewone tabbladbalk, maar een zwevende donkere pil.
@@ -203,8 +220,9 @@ struct TabStack<Root: View>: View {
         .environment(\.navigate, { path.append($0) })
         .environment(\.openURL, OpenURLAction { url in
             let s = url.absoluteString
-            if ForumParser.isTopicUrl(s) {
-                path.append(Route.topic(url: ForumParser.fixUrl(s), title: ""))
+            // Een forumlink opent alleen als onderwerp om te lezen, zonder andere parameters (hertoets 3).
+            if ForumParser.isTopicUrl(s), let link = ForumUrls.readLink(s) {
+                path.append(Route.topic(url: link, title: ""))
                 return .handled
             }
             // Alleen https, http en mailto openen. Een link in een bericht kan ook tel:, sms:, itms-services:
