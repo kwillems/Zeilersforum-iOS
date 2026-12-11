@@ -11,7 +11,8 @@ let package = Package(
         .library(name: "ZeilersforumKit", targets: ["ZeilersforumKit"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/scinfu/SwiftSoup.git", from: "2.7.0"),
+        // Precies de nagekeken versie, zodat zfcheck en de app dezelfde gebruiken (broncodereview iOS).
+        .package(url: "https://github.com/scinfu/SwiftSoup.git", exact: "2.14.5"),
     ],
     targets: [
         .target(

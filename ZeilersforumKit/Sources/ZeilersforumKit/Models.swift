@@ -112,6 +112,9 @@ public struct PostForm: Sendable {
     public var subjectEditable: Bool = true
     /// Bijlagen die al bij het bericht horen (bij bewerken).
     public var attachments: [FormAttachment] = []
+    /// Sessie waarin het formulier is opgehaald. Versturen gebeurt alleen in diezelfde sessie: wie intussen
+    /// uitlogt of van account wisselt, kan het niet meer namens het nieuwe account versturen (broncodereview, 01).
+    public var session: Int?
     /// De smileys van het forum (uit de smileybalk van het formulier), met hun code.
     public var smileys: [Smiley] = []
 

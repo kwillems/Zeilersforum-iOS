@@ -89,9 +89,28 @@ let maxPhotoPixels = 200_000_000
 func compressPhoto(_ data: Data) -> Data? {
     #if os(iOS)
     // Eerst de grootte en de afmetingen nakijken, vóórdat de foto wordt uitgepakt.
-    guard data.count <= maxPhotoBytes,
-          let src = CGImageSourceCreateWithData(data as CFData, nil),
-          let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+    guard data.count <= maxPhotoBytes, let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+    return compressPhoto(src)
+    #else
+    return data
+    #endif
+}
+
+/// Zelfde, maar rechtstreeks uit een bestand: de grootte wordt nagekeken vóór er iets wordt ingelezen, en de
+/// foto wordt nooit helemaal in het geheugen gezet (broncodereview iOS, 06).
+func compressPhoto(fileAt url: URL) -> Data? {
+    guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= maxPhotoBytes else { return nil }
+    #if os(iOS)
+    guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+    return compressPhoto(src)
+    #else
+    return try? Data(contentsOf: url)
+    #endif
+}
+
+#if os(iOS)
+private func compressPhoto(_ src: CGImageSource) -> Data? {
+    guard let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
           let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int,
           w > 0, h > 0, w * h <= maxPhotoPixels else { return nil }
     // Meteen verkleind uitpakken tot hooguit 1024 px (en rechtop gezet volgens de EXIF), zonder eerst de hele foto
@@ -104,10 +123,8 @@ func compressPhoto(_ data: Data) -> Data? {
     ]
     guard let small = CGImageSourceCreateThumbnailAtIndex(src, 0, options as CFDictionary) else { return nil }
     return UIImage(cgImage: small).jpegData(compressionQuality: 0.85)
-    #else
-    return data
-    #endif
 }
+#endif
 
 func imageFromData(_ data: Data) -> Image? {
     #if os(iOS)

@@ -460,6 +460,14 @@ section("Veiligheid: links en thuisnetwerk (ronde 3)") { _ in
     for host in ["localhost", "router.local", "127.0.0.1", "[::1]", "192.168.178.1"] {
         check(PrivateAddresses.hostIsPrivate(host), "naam naar eigen netwerk: \(host)")
     }
+    // Broncodereview iOS (11 december 2026): bij twijfel niet ophalen, en cookies alleen van het forum zelf.
+    check(PrivateAddresses.hostIsPrivate("bestaat-niet.invalid"), "onvindbare naam: niet ophalen")
+    for good in ["zeilersforum.nl", ".zeilersforum.nl", "www.zeilersforum.nl", "ZeilersForum.nl"] {
+        check(ForumUrls.isForumCookieDomain(good), "cookie van het forum: \(good)")
+    }
+    for bad in ["xzeilersforum.nl", "zeilersforum.nl.evil.com", "evil.com", ".nl", "zeilersforum.nlx"] {
+        check(!ForumUrls.isForumCookieDomain(bad), "geen forumcookie: \(bad)")
+    }
 }
 
 // Async eerst uitrekenen; section zelf is niet async.

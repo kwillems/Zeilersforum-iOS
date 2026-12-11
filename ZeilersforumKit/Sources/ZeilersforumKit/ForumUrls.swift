@@ -19,6 +19,14 @@ public enum ForumUrls {
 
     public static func isForum(_ url: String) -> Bool { isForum(URL(string: url)) }
 
+    /// Cookie van het forum zelf: precies zeilersforum.nl of een subdomein ervan, niet een naam die er alleen op
+    /// lijkt, zoals "xzeilersforum.nl" (broncodereview iOS, 04).
+    public static func isForumCookieDomain(_ domain: String) -> Bool {
+        let d = domain.lowercased().hasPrefix(".") ? String(domain.lowercased().dropFirst()) : domain.lowercased()
+        return d == host || d.hasSuffix("." + host)
+    }
+    public static func isForumCookie(_ c: HTTPCookie) -> Bool { isForumCookieDomain(c.domain) }
+
     /// Het adres van een formulier (zoals inloggen) uit de pagina, maar alleen als het naar het forum gaat.
     public static func formAction(_ action: String, fallback: String) -> String {
         isForum(action) ? action : fallback
@@ -102,13 +110,13 @@ public enum PrivateAddresses {
     }
 
     /// Wijst deze naam (of dit adres) naar het eigen netwerk? Ook "localhost" en namen op .local.
-    /// Lukt het opzoeken niet, dan false: dan mislukt het ophalen toch.
+    /// Lukt het opzoeken niet, dan true: bij twijfel niet ophalen (broncodereview iOS, 02).
     public static func hostIsPrivate(_ host: String) -> Bool {
         let h = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
         if h == "localhost" || h.hasSuffix(".localhost") || h.hasSuffix(".local") { return true }
         var hints = addrinfo(); hints.ai_socktype = SOCK_STREAM
         var res: UnsafeMutablePointer<addrinfo>?
-        guard getaddrinfo(h, nil, &hints, &res) == 0, let first = res else { return false }
+        guard getaddrinfo(h, nil, &hints, &res) == 0, let first = res else { return true }
         defer { freeaddrinfo(first) }
         var p: UnsafeMutablePointer<addrinfo>? = first
         while let ai = p {

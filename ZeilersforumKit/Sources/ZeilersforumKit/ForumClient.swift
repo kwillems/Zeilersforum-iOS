@@ -199,6 +199,9 @@ public actor ForumClient {
         headers.forEach { req.setValue($1, forHTTPHeaderField: $0) }
         for attempt in 0..<2 {
             let html: String? = try await oneAtATimeAfterQuiet {
+                // Vlak vóór het versturen, ook na wachten in de rij en bij de tweede poging (broncodereview, 01).
+                try Task.checkCancellation()
+                try checkEpoch(epoch)
                 let (data, resp) = try await limitedData(for: req)
                 let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
                 if (200..<300).contains(code) {
@@ -218,9 +221,11 @@ public actor ForumClient {
     }
 
     /// POST; geeft de HTML en de uiteindelijke URL (na doorverwijzingen) terug.
-    private func post(_ url: String, body: Data, contentType: String, headers: [String: String] = [:]) async throws -> (String, String) {
+    /// [planned]: de sessie waarin het formulier is opgehaald; hoort dat bij een eerdere sessie, dan niet versturen.
+    private func post(_ url: String, body: Data, contentType: String, headers: [String: String] = [:], epoch planned: Int? = nil) async throws -> (String, String) {
         guard let u = URL(string: ForumParser.fixUrl(url)), ForumUrls.isForum(u) else { throw ForumError("Alleen pagina's van zeilersforum.nl") }
-        let epoch = sessionEpoch
+        let epoch = planned ?? sessionEpoch
+        try checkEpoch(epoch)
         var req = URLRequest(url: u)
         req.httpMethod = "POST"
         req.httpBody = body
@@ -228,6 +233,10 @@ public actor ForumClient {
         req.setValue(url, forHTTPHeaderField: "Referer")
         headers.forEach { req.setValue($1, forHTTPHeaderField: $0) }
         return try await oneAtATimeAfterQuiet {
+            // Vlak vóór het versturen, ook na wachten in de rij: een wijziging op het forum is niet terug te draaien
+            // (broncodereview, 01).
+            try Task.checkCancellation()
+            try checkEpoch(epoch)
             let (data, resp) = try await limitedData(for: req)
             let http = resp as? HTTPURLResponse
             let code = http?.statusCode ?? 0
@@ -557,7 +566,7 @@ public actor ForumClient {
             ("username", username), ("passwd", password), ("remember", "yes"), ("Submit", "")]
         // Het wachtwoord gaat alleen naar het forum, ook als de pagina een ander adres zou noemen.
         let safeAction = ForumUrls.formAction(action, fallback: "\(Self.base)/index.php/cb-login")
-        let (result, finalUrl) = try await post(safeAction, body: Self.formEncode(fields), contentType: "application/x-www-form-urlencoded")
+        let (result, finalUrl) = try await post(safeAction, body: Self.formEncode(fields), contentType: "application/x-www-form-urlencoded", epoch: epoch)
         var ok = ForumParser.isLoggedIn(result)
         if !ok { ok = ForumParser.isLoggedIn(try await get("\(Self.base)/")) }
         guard ok else {
@@ -660,7 +669,7 @@ public actor ForumClient {
     @discardableResult
     public func logoutEverywhere() async -> String {
         let hadSession = status.loggedIn || credentials.load() != nil
-        let snapshot = (HTTPCookieStorage.shared.cookies ?? []).filter { $0.domain.contains(ForumUrls.host) }
+        let snapshot = (HTTPCookieStorage.shared.cookies ?? []).filter(ForumUrls.isForumCookie)
         await logout()
         guard hadSession, !snapshot.isEmpty else { return "niet ingelogd" }
         return await Self.logoutOnServer(snapshot)
@@ -754,7 +763,10 @@ public actor ForumClient {
 
     public func pmNewForm() async throws -> PostForm {
         let url = "\(Self.pmUrl)?task=new"
-        return try ForumParser.pmNewForm(try await getLoggedIn(url), url: url)
+        let epoch = sessionEpoch
+        var form = try ForumParser.pmNewForm(try await getLoggedIn(url), url: url)
+        form.session = epoch
+        return form
     }
 
     /// Verstuurt een privébericht. [toName] alleen bij een nieuw bericht (bij beantwoorden staat de ontvanger in het formulier).
@@ -765,8 +777,8 @@ public actor ForumClient {
         if copyToMe { fields.append(("copytome", "1")) }
         fields += [("addccinfo", "1"), ("reply", "Verstuur")]
         let (body, type) = Self.multipart(fields, files: [])
-        let epoch = sessionEpoch
-        let (html, _) = try await post(form.postUrl, body: body, contentType: type)
+        let epoch = form.session ?? sessionEpoch
+        let (html, _) = try await post(form.postUrl, body: body, contentType: type, epoch: epoch)
         if let err = ForumParser.pmSendError(html, sentText: text) { throw ForumError(err) }
         track(html, epoch: epoch)
     }
@@ -808,7 +820,10 @@ public actor ForumClient {
     // zodat de meldingen van de site ("Bericht succesvol …") gewoon werken.
 
     public func replyForm(_ replyUrl: String, topicTitle: String) async throws -> PostForm {
-        try ForumParser.postForm(try await forumPage(replyUrl).doc, url: replyUrl, fallbackSubject: topicTitle)
+        let epoch = sessionEpoch
+        var form = try ForumParser.postForm(try await forumPage(replyUrl).doc, url: replyUrl, fallbackSubject: topicTitle)
+        form.session = epoch
+        return form
     }
 
     /// Plaatst een reactie. Foto's gaan mee als kattachment1, kattachment2, …
@@ -818,7 +833,10 @@ public actor ForumClient {
 
     /// Bewerkformulier van een eigen bericht (link "Bewerk"), met de huidige tekst.
     public func editForm(_ editUrl: String) async throws -> PostForm {
-        try ForumParser.postForm(try await forumPage(editUrl).doc, url: editUrl, fallbackSubject: "")
+        let epoch = sessionEpoch
+        var form = try ForumParser.postForm(try await forumPage(editUrl).doc, url: editUrl, fallbackSubject: "")
+        form.session = epoch
+        return form
     }
 
     /// Slaat een bewerkt bericht op. Nieuwe bijlagen komen erbij; bestaande blijven staan,
@@ -842,19 +860,23 @@ public actor ForumClient {
     /// Meldt een bericht aan de moderators, via het formulier achter "Rapporteren aan moderator".
     /// [reason] komt als onderwerp bij de moderators binnen, [text] als toelichting.
     public func reportPost(_ reportUrl: String, reason: String, text: String) async throws {
+        let epoch = sessionEpoch
         let html = try await getAsMember(reportUrl)
         guard ForumParser.isLoggedIn(html) else { throw NotLoggedInError() }
         guard let (action, fields) = ForumParser.reportForm(html, url: reportUrl) else { throw ForumError("Melden kan nu niet") }
         let body = Self.formEncode(fields + [("reason", reason), ("text", text)])
-        let (result, _) = try await post(action, body: body, contentType: "application/x-www-form-urlencoded")
+        let (result, _) = try await post(action, body: body, contentType: "application/x-www-form-urlencoded", epoch: epoch)
         if let err = ForumParser.reportError(result) { throw ForumError(err) }
     }
 
     /// Formulier voor een nieuw onderwerp, via de link "Nieuw onderwerp" van een categorie.
     public func newTopicForm(_ createUrl: String) async throws -> PostForm {
+        let epoch = sessionEpoch
         let page = try await forumPage(createUrl)
         guard page.loggedIn else { throw NotLoggedInError() }
-        return try ForumParser.postForm(page.doc, url: createUrl, fallbackSubject: "")
+        var form = try ForumParser.postForm(page.doc, url: createUrl, fallbackSubject: "")
+        form.session = epoch
+        return form
     }
 
     /// Start een nieuw onderwerp; geeft de URL van het nieuwe onderwerp terug (als bekend).
@@ -873,8 +895,8 @@ public actor ForumClient {
                    ("message", ForumText.forForum(text).text)]
         let files = uploads.enumerated().map { (name: "kattachment\($0.offset + 1)", upload: $0.element) }
         let (body, type) = Self.multipart(fields, files: files)
-        let epoch = sessionEpoch
-        let (result, finalUrl) = try await post(form.postUrl, body: body, contentType: type)
+        let epoch = form.session ?? sessionEpoch
+        let (result, finalUrl) = try await post(form.postUrl, body: body, contentType: type, epoch: epoch)
         guard succeeded(result) else { throw ForumError(ForumParser.pageError(result) ?? "Bericht niet geplaatst") }
         rememberPosted(result, finalUrl: finalUrl, focusPost: focusPost, epoch: epoch)
         return finalUrl

@@ -17,6 +17,10 @@ final class ImagePipeline: @unchecked Sendable {
     }()
     private let lock = NSLock()
     private var inFlight: [String: Task<CGImage?, Never>] = [:]
+    /// Gaat omhoog bij wissen (uitloggen, ander account, "Cache legen"). Een foto die daarna nog binnenkomt, hoort
+    /// bij de vorige sessie: die wordt niet bewaard en niet getoond (broncodereview, 03).
+    private var generation = 0
+    private func isCurrent(_ g: Int) -> Bool { lock.withLock { generation == g } }
 
     private static func key(_ url: URL, _ maxPixels: Int) -> String { "\(maxPixels)|\(url.absoluteString)" }
 
@@ -36,7 +40,9 @@ final class ImagePipeline: @unchecked Sendable {
         static let maxBytes: Int64 = 25 * 1024 * 1024
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                         newRequest request: URLRequest) async -> URLRequest? {
-            guard let host = request.url?.host, !PrivateAddresses.hostIsPrivate(host) else { return nil }
+            // Ook na een doorverwijzing alleen https en niets uit het eigen netwerk (broncodereview iOS, 02).
+            guard let url = request.url, url.scheme?.lowercased() == "https", let host = url.host,
+                  !PrivateAddresses.hostIsPrivate(host) else { return nil }
             return request
         }
         func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse) async -> URLSession.ResponseDisposition {
@@ -45,7 +51,14 @@ final class ImagePipeline: @unchecked Sendable {
     }
 
     /// Alle uitgepakte foto's uit het geheugen halen (bij "Cache legen").
-    func clear() { cache.removeAllObjects() }
+    func clear() {
+        lock.withLock {
+            generation += 1
+            inFlight.values.forEach { $0.cancel() }
+            inFlight = [:]
+        }
+        cache.removeAllObjects()
+    }
 
     /// Al uitgepakt? Dan meteen, zonder te wachten (geen knipperen bij terugscrollen).
     func cached(_ url: URL, maxPixels: Int) -> CGImage? {
@@ -56,8 +69,9 @@ final class ImagePipeline: @unchecked Sendable {
     func image(_ url: URL, maxPixels: Int) async -> CGImage? {
         let key = Self.key(url, maxPixels)
         if let hit = cache.object(forKey: key as NSString) { return hit.image }
-        let task: Task<CGImage?, Never> = lock.withLock {
-            if let t = inFlight[key] { return t }
+        let (task, gen): (Task<CGImage?, Never>, Int) = lock.withLock {
+            if let t = inFlight[key] { return (t, generation) }
+            let gen = generation
             let t = Task.detached(priority: .userInitiated) { () -> CGImage? in
                 // Niets uit het eigen netwerk van de lezer (ook niet na een doorverwijzing), hooguit 25 MB.
                 let safe = ForumUrls.secureMedia(url)
@@ -67,16 +81,25 @@ final class ImagePipeline: @unchecked Sendable {
                       // Ook zonder opgegeven grootte: stoppen bij 25 MB.
                       let data = try? await collectAtMost(bytes, max: Int(MediaGuard.maxBytes))
                 else { return nil }
+                // Intussen gewist? Dan ook het bestand niet in de schijfcache laten staan.
+                guard !Task.isCancelled, self.isCurrent(gen) else {
+                    URLCache.shared.removeCachedResponse(for: URLRequest(url: safe))
+                    return nil
+                }
                 return Self.downsample(data, maxPixels: maxPixels)
             }
             inFlight[key] = t
-            return t
+            return (t, gen)
         }
         let image = await task.value
-        lock.withLock { inFlight[key] = nil }
-        if let image {
-            cache.setObject(Box(image), forKey: key as NSString, cost: image.bytesPerRow * image.height)
+        // Alleen bewaren en tonen als er sinds het begin niet is gewist.
+        let current: Bool = lock.withLock {
+            guard generation == gen else { return false }
+            inFlight[key] = nil
+            return true
         }
+        guard current, let image else { return nil }
+        cache.setObject(Box(image), forKey: key as NSString, cost: image.bytesPerRow * image.height)
         return image
     }
 

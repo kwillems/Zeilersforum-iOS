@@ -21,3 +21,22 @@ jobs:
       - name: zfcheck
         working-directory: ZeilersforumKit
         run: swift run zfcheck
+
+  # Bouwt ook de app zelf (broncodereview iOS): zfcheck controleert alleen ZeilersforumKit. Zonder ondertekening,
+  # voor de simulator. Het Xcode-project wordt uit project.yml gemaakt; SwiftSoup staat vast in Package.swift.
+  app-build:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Xcode-project maken
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: App bouwen
+        run: |
+          xcodebuild -project Zeilersforum.xcodeproj -scheme Zeilersforum \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO -quiet build

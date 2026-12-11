@@ -29,20 +29,31 @@ public struct CredentialStore: Sendable {
         return Credentials(username: user, password: password)
     }
 
-    public func save(_ c: Credentials) {
-        clear()
-        let item: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
+    /// Bewaart de inlog; false als de sleutelhanger weigert (broncodereview iOS, 04). Een bestaand item wordt
+    /// bijgewerkt in plaats van eerst gewist, zodat een mislukte stap geen half resultaat achterlaat.
+    @discardableResult
+    public func save(_ c: Credentials) -> Bool {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]
+        let values: [String: Any] = [
             kSecAttrAccount as String: c.username,
             kSecValueData as String: Data(c.password.utf8),
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
         ]
-        SecItemAdd(item as CFDictionary, nil)
+        let updated = SecItemUpdate(query as CFDictionary, values as CFDictionary)
+        if updated == errSecSuccess { return true }
+        guard updated == errSecItemNotFound else { return false }
+        return SecItemAdd(query.merging(values) { $1 } as CFDictionary, nil) == errSecSuccess
     }
 
-    public func clear() {
-        SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service] as CFDictionary)
+    /// Wist de inlog; true als er daarna echt niets meer staat (ook als er al niets stond).
+    @discardableResult
+    public func clear() -> Bool {
+        let query = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service] as CFDictionary
+        for _ in 0..<2 {
+            let s = SecItemDelete(query)
+            if s == errSecSuccess || s == errSecItemNotFound, load() == nil { return true }
+        }
+        return false
     }
 }
 
@@ -65,30 +76,39 @@ final class CookieKeeper: @unchecked Sendable {
             var p: [HTTPCookiePropertyKey: Any] = [:]
             for (k, v) in props { p[HTTPCookiePropertyKey(k)] = v }
             if let expires = p[.expires] as? Date, expires < Date() { continue }
-            if let c = HTTPCookie(properties: p) { storage.setCookie(c) }
+            if let c = HTTPCookie(properties: p), ForumUrls.isForumCookie(c) { storage.setCookie(c) }
         }
     }
 
     func persist() {
-        let cookies = storage.cookies?.filter { $0.domain.contains("zeilersforum.nl") } ?? []
+        let cookies = storage.cookies?.filter(ForumUrls.isForumCookie) ?? []
         let list: [[String: Any]] = cookies.compactMap { c in
             guard let props = c.properties else { return nil }
             return Dictionary(uniqueKeysWithValues: props.map { ($0.key.rawValue, $0.value) })
         }
         if let data = try? PropertyListSerialization.data(fromPropertyList: list, format: .binary, options: 0) {
-            try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-            // Niet mee in de iCloud-back-up (veiligheidsreview 3.1.0, M-02): wie de app op een ander toestel
-            // terugzet, logt daar opnieuw in.
-            var url = file
-            var values = URLResourceValues()
-            values.isExcludedFromBackup = true
-            try? url.setResourceValues(values)
+            do {
+                try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                // Niet mee in de iCloud-back-up (veiligheidsreview 3.1.0, M-02): wie de app op een ander toestel
+                // terugzet, logt daar opnieuw in.
+                var url = file
+                var values = URLResourceValues()
+                values.isExcludedFromBackup = true
+                try url.setResourceValues(values)
+            } catch {
+                // Lukt het uitsluiten van de back-up niet, dan liever geen bestand: na herstarten opnieuw
+                // inloggen (broncodereview iOS, 04).
+                try? FileManager.default.removeItem(at: file)
+            }
         }
     }
 
     func clear() {
-        storage.cookies?.filter { $0.domain.contains("zeilersforum.nl") }.forEach(storage.deleteCookie)
-        try? FileManager.default.removeItem(at: file)
+        storage.cookies?.filter(ForumUrls.isForumCookie).forEach(storage.deleteCookie)
+        // Lukt verwijderen niet, dan in elk geval leegmaken (broncodereview iOS, 04).
+        if (try? FileManager.default.removeItem(at: file)) == nil, FileManager.default.fileExists(atPath: file.path) {
+            try? Data().write(to: file, options: .atomic)
+        }
     }
 }
 

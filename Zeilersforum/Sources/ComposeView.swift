@@ -314,7 +314,22 @@ struct ComposeView: View {
         let items = photoItems
         photoItems = []
         for item in items where files.count < ForumClient.maxAttachments {
-            guard let data = try? await item.loadTransferable(type: Data.self), let jpeg = compressPhoto(data) else { continue }
+            // Als bestand ophalen, zodat de grens van 50 MB vóór het inlezen geldt (broncodereview iOS, 06).
+            guard let picked = try? await item.loadTransferable(type: PickedPhotoFile.self) else {
+                sendError = "Foto kon niet worden gelezen."
+                continue
+            }
+            let jpeg = compressPhoto(fileAt: picked.url)
+            try? FileManager.default.removeItem(at: picked.url)
+            guard let jpeg else {
+                sendError = "Foto te groot (max. \(maxPhotoBytes / 1_000_000) MB) of onleesbaar."
+                continue
+            }
+            // Alle bijlagen samen hooguit 30 MB, ook met foto's (broncodereview iOS, 06).
+            guard files.reduce(0, { $0 + $1.data.count }) + jpeg.count <= Self.maxTotalBytes else {
+                sendError = "De bijlagen worden samen te groot (max. \(Self.maxTotalBytes / 1_000_000) MB per bericht)."
+                continue
+            }
             let key = nextKey
             nextKey += 1
             files.append(PickedFile(key: key, fileName: "foto-\(key).jpg", data: jpeg, mimeType: "image/jpeg"))
@@ -332,7 +347,8 @@ struct ComposeView: View {
             }
             let ext = url.pathExtension.lowercased()
             let isImage = ["jpg", "jpeg", "png", "gif"].contains(ext)
-            if isImage, let jpeg = compressPhoto(data) {
+            if isImage, let jpeg = compressPhoto(data),
+               files.reduce(0, { $0 + $1.data.count }) + jpeg.count <= Self.maxTotalBytes {
                 let key = nextKey
                 nextKey += 1
                 files.append(PickedFile(key: key, fileName: url.deletingPathExtension().lastPathComponent + ".jpg", data: jpeg, mimeType: "image/jpeg"))
@@ -545,6 +561,18 @@ private struct PreviewSheet: View {
         }
         .task {
             do { blocks = try await app.client.preview(text) } catch { self.error = describe(error) }
+        }
+    }
+}
+
+/// Een gekozen foto als tijdelijk bestand (in plaats van als Data in het geheugen); wordt na het verkleinen gewist.
+struct PickedPhotoFile: Transferable {
+    let url: URL
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .image) { received in
+            let copy = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "-" + received.file.lastPathComponent)
+            try FileManager.default.copyItem(at: received.file, to: copy)
+            return Self(url: copy)
         }
     }
 }
