@@ -399,6 +399,34 @@ section("Verwijderde berichten (moderators)") { _ in
     check(posts.map(\.deleted) == [false, true], "verwijderd herkend: \(posts.map(\.deleted))")
 }
 
+section("Privéberichten: losse links en verzendbevestiging") { _ in
+    func links(_ html: String) -> [String] {
+        guard let el = try? SwiftSoup.parse("<div>\(html)</div>").select("div").first() else { return [] }
+        ForumParser.linkifyPlainUrls(el)
+        return ((try? el.select("a").array()) ?? []).map { ((try? $0.attr("href")) ?? "") + "|" + ((try? $0.text()) ?? "") }
+    }
+    check(links("Losse links: https://zeilersforum.nl/index.php/forum en www.knmi.nl.") ==
+          ["https://zeilersforum.nl/index.php/forum|https://zeilersforum.nl/index.php/forum", "https://www.knmi.nl|www.knmi.nl"],
+          "losse adressen worden links, zonder punt erachter")
+    check(links("(zie http://a.nl/x), dank") == ["http://a.nl/x|http://a.nl/x"], "haakje en komma vallen erbuiten")
+    check(links("<a href=\"https://b.nl\">https://b.nl</a>") == ["https://b.nl|https://b.nl"], "bestaande link blijft één link")
+    check(links("geen adres, javascript:alert(1) of ftp://x.nl").isEmpty, "geen links van javascript: of ftp:")
+    if let el = try? SwiftSoup.parse("<div>voor www.a.nl na<br>regel 2</div>").select("div").first() {
+        ForumParser.linkifyPlainUrls(el)
+        check(((try? el.text()) ?? "") == "voor www.a.nl na regel 2" && ((try? el.select("br").size()) ?? 0) == 1, "tekst rond de link blijft staan")
+    }
+    let ok = #"<div id="system-message"><div class="alert alert-message"><h4 class="alert-heading">Bericht</h4><div><div class="alert-message">Bericht is verzonden</div></div></div></div><div id="uddeim"></div>"#
+    check(ForumParser.pmSendResult(ok, sentText: "Hallo") == nil, "verzonden met bevestiging")
+    check(ForumParser.pmSendResult(#"<div id="uddeim"><div id="uddeim-overview"></div></div>"#, sentText: "Hallo") == ForumParser.pmSendUnsure,
+          "geen bevestiging: onzeker, tekst blijft staan")
+    check(ForumParser.pmSendResult(#"<div id="system-message"><div class="alert alert-message"><div class="alert-message">Bericht is niet verzonden</div></div></div>"#, sentText: "Hallo") == ForumParser.pmSendUnsure,
+          "\"niet verzonden\" is geen bevestiging")
+    check(ForumParser.pmSendResult(#"<div id="system-message"><div class="alert alert-error"><div class="alert-message">Verzonden mislukt</div></div></div>"#, sentText: "Hallo") == ForumParser.pmSendUnsure,
+          "foutmelding is geen bevestiging")
+    check(ForumParser.pmSendResult(#"<div id="uddeim-m"><b>Gebruiker bestaat niet</b><form name="sendeform"><textarea name="pmessage">Hallo daar</textarea></form></div>"#, sentText: "Hallo daar") == "Gebruiker bestaat niet",
+          "foutmelding van uddeIM blijft")
+}
+
 section("Prullenbak privéberichten") { _ in
     // Nagebootst met dezelfde opbouw als de echte pagina (zonder echte namen); gelijk aan de Android-test.
     let pm = "https://zeilersforum.nl/index.php/component/uddeim/"

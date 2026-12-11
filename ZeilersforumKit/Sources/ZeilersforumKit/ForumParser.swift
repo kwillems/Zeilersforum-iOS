@@ -582,10 +582,73 @@ public enum ForumParser {
             partnerUrl: who.map { fixUrl($0.abs("href")) },
             avatar: header.one("img.uddeim-tn").map { fixUrl($0.abs("src")) },
             date: date,
-            blocks: body.map(contentBlocks) ?? [],
+            blocks: body.map { contentBlocks(linkifyPlainUrls($0)) } ?? [],
             replyForm: form,
             plainText: body.map(plainText) ?? ""
         )
+    }
+
+    /// Losse adressen in platte tekst (www.… of http(s)://…), zonder het leesteken erachter.
+    private static let plainUrl = regex(#"\b(?:https?://|www\.)[^\s<>"']+"#, caseInsensitive: true)
+
+    /// uddeIM zet adressen in een privébericht niet om in links, ook niet op de site. Hier gebeurt dat alsnog, alleen
+    /// in tekst die nog geen link is. Openen gaat daarna via de gewone regels (alleen https/http/mailto, forumlinks
+    /// alleen naar onderwerpen). Zelfde als in de Android-app.
+    @discardableResult
+    public static func linkifyPlainUrls(_ root: Element) -> Element {
+        var nodes: [TextNode] = []
+        func walk(_ n: Node, insideLink: Bool) {
+            if let t = n as? TextNode, !insideLink { nodes.append(t); return }
+            let link = insideLink || (n as? Element)?.tagName().lowercased() == "a"
+            for c in n.getChildNodes() { walk(c, insideLink: link) }
+        }
+        walk(root, insideLink: false)
+        for tn in nodes {
+            let text = tn.getWholeText()
+            let ns = text as NSString
+            let matches = plainUrl.matches(in: text, range: NSRange(location: 0, length: ns.length))
+            if matches.isEmpty { continue }
+            var parts: [Node] = []
+            var pos = 0
+            for m in matches {
+                var url = ns.substring(with: m.range)
+                while let last = url.last, ".,;:!?)]".contains(last) { url.removeLast() }
+                if m.range.location > pos {
+                    parts.append(TextNode(ns.substring(with: NSRange(location: pos, length: m.range.location - pos)), nil))
+                }
+                let href = url.lowercased().hasPrefix("www.") ? "https://" + url : url
+                if let a = try? Element(Tag.valueOf("a"), "") {
+                    _ = try? a.attr("href", href)
+                    _ = try? a.appendChild(TextNode(url, nil))
+                    parts.append(a)
+                }
+                pos = m.range.location + (url as NSString).length
+            }
+            if pos < ns.length { parts.append(TextNode(ns.substring(from: pos), nil)) }
+            for p in parts.reversed() { _ = try? tn.after(p) }
+            try? tn.remove()
+        }
+        return root
+    }
+
+    /// Melding als het forum het verzenden niet herkenbaar bevestigt: dan blijft de tekst staan (broncodereview, 05).
+    public static let pmSendUnsure = "Niet zeker of het bericht is verzonden. Kijk bij Verzonden voordat je het opnieuw stuurt."
+
+    /// Na verzenden toont het forum een melding van Joomla: "Bericht is verzonden" (gezien op 11 december 2026).
+    /// Alleen dan geldt het bericht als verzonden; bij een onbekende pagina is het onzeker.
+    public static func pmSendConfirmed(_ html: String) -> Bool {
+        let doc = parseDoc(html)
+        // Een foutmelding van Joomla telt nooit als bevestiging, ook niet als er "verzonden" in staat.
+        if doc.one("#system-message .alert-error, #system-message .alert-danger, #system-message .alert-warning") != nil { return false }
+        return doc.all("#system-message .alert-message, #system-message-container .alert-message").contains { el in
+            let t = " " + el.txt.lowercased() + " "
+            return (t.contains("verzonden") || t.contains(" sent")) && !t.contains(" niet ") && !t.contains(" not ")
+        }
+    }
+
+    /// Fout bij verzenden, of [pmSendUnsure] als het forum het niet bevestigt; nil als het gelukt is.
+    public static func pmSendResult(_ html: String, sentText: String) -> String? {
+        pmSendError(html, sentText: sentText) ?? (pmSendConfirmed(html) ? nil : pmSendUnsure)
     }
 
     private static func hiddenForm(_ f: Element) -> PostForm {

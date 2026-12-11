@@ -779,7 +779,7 @@ public actor ForumClient {
         let (body, type) = Self.multipart(fields, files: [])
         let epoch = form.session ?? sessionEpoch
         let (html, _) = try await post(form.postUrl, body: body, contentType: type, epoch: epoch)
-        if let err = ForumParser.pmSendError(html, sentText: text) { throw ForumError(err) }
+        if let err = ForumParser.pmSendResult(html, sentText: text) { throw ForumError(err) }
         track(html, epoch: epoch)
     }
 
