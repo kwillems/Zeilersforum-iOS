@@ -19,6 +19,9 @@ public struct ForumStatus: Sendable, Equatable {
     public var username: String?
     public var pmUnread: Int?
     public var avatar: String?
+    /// Sessienummer: verandert bij uitloggen en bij wisselen van account. Schermen gooien dan de lijsten van de
+    /// vorige sessie weg in plaats van ze te laten staan tot iemand ververst.
+    public var session = 0
     public init(loggedIn: Bool = false, username: String? = nil, pmUnread: Int? = nil, avatar: String? = nil) {
         self.loggedIn = loggedIn; self.username = username; self.pmUnread = pmUnread; self.avatar = avatar
     }
@@ -538,6 +541,7 @@ public actor ForumClient {
             cache?.clear()
             posted = nil
             onSessionWipe?()
+            update { $0.session = sessionEpoch }
         }
         // Wordt er uitgelogd terwijl deze inlog loopt, dan bewaart hij aan het eind niets (review 3).
         let epoch = sessionEpoch
@@ -707,7 +711,7 @@ public actor ForumClient {
         cookies.clear()
         cache?.clear()
         credentials.clear()
-        update { $0 = ForumStatus() }
+        update { $0 = ForumStatus(); $0.session = sessionEpoch }
         posted = nil
         onSessionWipe?()
         for task in await session.allTasks { task.cancel() }

@@ -103,22 +103,26 @@ struct RootView: View {
         Binding(get: { app.testNotice != nil }, set: { if !$0 { app.testNotice = nil } })
     }
 
+    /// Andere sessie of ander account (wisselen, uitloggen, inloggen): de tabbladen beginnen opnieuw, zonder de
+    /// lijsten van het vorige account. Het inlogvenster hangt aan de knoppen eromheen en blijft dus open.
+    private var accountKey: String { "\(app.status.session)|\(app.status.username ?? "")" }
+
     var body: some View {
         TabView(selection: $tab) {
             Group {
-            TabStack { RecentView().accountAndSettingsButtons() }
+            TabStack { RecentView().id(accountKey).accountAndSettingsButtons() }
                 .tabItem { Label("Recent", systemImage: "clock") }
                 .tag(Tab.recent)
-            TabStack { ForumIndexView().accountAndSettingsButtons() }
+            TabStack { ForumIndexView().id(accountKey).accountAndSettingsButtons() }
                 .tabItem { Label("Forum", systemImage: "list.bullet.rectangle") }
                 .tag(Tab.forum)
-            TabStack { SearchView().accountAndSettingsButtons() }
+            TabStack { SearchView().id(accountKey).accountAndSettingsButtons() }
                 .tabItem { Label("Zoeken", systemImage: "magnifyingglass") }
                 .tag(Tab.search)
-            TabStack { MineView().accountAndSettingsButtons() }
+            TabStack { MineView().id(accountKey).accountAndSettingsButtons() }
                 .tabItem { Label("Mijn", systemImage: "person") }
                 .tag(Tab.mine)
-            TabStack { MessagesTab().accountAndSettingsButtons() }
+            TabStack { MessagesTab().id(accountKey).accountAndSettingsButtons() }
                 .tabItem { Label("Berichten", systemImage: "envelope") }
                 .badge(app.status.pmUnread ?? 0)
                 .tag(Tab.messages)
