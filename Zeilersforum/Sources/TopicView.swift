@@ -1157,8 +1157,9 @@ struct PostView: View {
                 Menu {
                     if canReply { Button(action: onQuote) { Label("Citeer", systemImage: "quote.bubble") } }
                     Button { copyToClipboard(post.plainText) } label: { Label("Kopieer tekst", systemImage: "doc.on.doc") }
-                    if let u = URL(string: shareUrl) {
-                        ShareLink(item: u) { Label("Deel link naar dit bericht", systemImage: "link") }
+                    // Meteen op het klembord, zonder deelscherm, om te plakken (zoals in de Android-app).
+                    if URL(string: shareUrl) != nil {
+                        Button { copyToClipboard(shareUrl) } label: { Label("Kopieer link naar dit bericht", systemImage: "link") }
                     }
                     if post.editUrl != nil { Button(action: onEdit) { Label("Bewerk", systemImage: "pencil") } }
                     if post.deleteUrl != nil {
