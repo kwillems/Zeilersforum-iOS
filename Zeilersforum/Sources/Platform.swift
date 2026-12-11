@@ -93,19 +93,17 @@ func compressPhoto(_ data: Data) -> Data? {
           let src = CGImageSourceCreateWithData(data as CFData, nil),
           let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
           let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int,
-          w > 0, h > 0, w * h <= maxPhotoPixels,
-          let image = UIImage(data: data) else { return nil }
-    let maxSide: CGFloat = 1024
-    let size = image.size
-    let scale = min(1, maxSide / max(size.width, size.height))
-    let target = CGSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
-    let format = UIGraphicsImageRendererFormat()
-    format.scale = 1
-    // Tekenen zet de foto ook rechtop (de oriëntatie uit de EXIF wordt toegepast).
-    let resized = UIGraphicsImageRenderer(size: target, format: format).image { _ in
-        image.draw(in: CGRect(origin: .zero, size: target))
-    }
-    return resized.jpegData(compressionQuality: 0.85)
+          w > 0, h > 0, w * h <= maxPhotoPixels else { return nil }
+    // Meteen verkleind uitpakken tot hooguit 1024 px (en rechtop gezet volgens de EXIF), zonder eerst de hele foto
+    // in het geheugen uit te pakken (hertoets 3; zoals de foto's in berichten).
+    let options: [CFString: Any] = [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceThumbnailMaxPixelSize: 1024,
+        kCGImageSourceShouldCacheImmediately: true,
+    ]
+    guard let small = CGImageSourceCreateThumbnailAtIndex(src, 0, options as CFDictionary) else { return nil }
+    return UIImage(cgImage: small).jpegData(compressionQuality: 0.85)
     #else
     return data
     #endif
