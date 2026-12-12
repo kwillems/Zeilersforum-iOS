@@ -159,6 +159,11 @@ final class PageCache: @unchecked Sendable {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     }
 
+    /// Eén opgeslagen pagina weggooien (bijvoorbeeld een lijst die net is veranderd).
+    func remove(_ key: String) {
+        try? FileManager.default.removeItem(at: file(key))
+    }
+
     /// Hoeveel ruimte de bewaarde pagina's innemen (bytes).
     var size: Int {
         let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey])) ?? []

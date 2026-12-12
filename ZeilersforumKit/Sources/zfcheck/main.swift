@@ -399,6 +399,25 @@ section("Verwijderde berichten (moderators)") { _ in
     check(posts.map(\.deleted) == [false, true], "verwijderd herkend: \(posts.map(\.deleted))")
 }
 
+section("Favorieten en abonnementen") { _ in
+    let topic = "https://zeilersforum.nl/index.php/forum-hoofdmenu-37/reisvoorbereiding-en-veiligheid/610877-gentlemen-never-sail-to-windward-maar"
+    func buttons(_ fav: String, _ sub: String) -> String {
+        "<a href=\"/index.php/forum-hoofdmenu-37/reisvoorbereiding-en-veiligheid/610877-gentlemen-never-sail-to-windward-maar/\(sub)?abc123=1\"><span class=\"subscribe\"><span>x</span></span></a>" +
+        "<a href=\"/index.php/forum-hoofdmenu-37/reisvoorbereiding-en-veiligheid/610877-gentlemen-never-sail-to-windward-maar/\(fav)?abc123=1\"><span class=\"favorite\"><span>x</span></span></a>"
+    }
+    let off = ForumParser.topicFlags(buttons("task-favorite", "task-subscribe"), url: topic)
+    check(!off.isFavorite && !off.isSubscribed, "nog niet gekozen")
+    check(off.favoriteUrl == "\(topic)/task-favorite?abc123=1" && off.subscribeUrl == "\(topic)/task-subscribe?abc123=1", "knoppen aanzetten")
+    let on = ForumParser.topicFlags(buttons("task-unfavorite", "task-unsubscribe"), url: topic)
+    check(on.isFavorite && on.isSubscribed, "al gekozen")
+    check(on.favoriteUrl == "\(topic)/task-unfavorite?abc123=1" && on.subscribeUrl == "\(topic)/task-unsubscribe?abc123=1", "knoppen terugdraaien")
+    check(!ForumParser.topicFlags("<div>geen knoppen</div>", url: topic).hasAny, "als gast geen knoppen")
+    let list = #"<form name="ktopicsform"><div class="kblock kflat"><div class="kheader"><h2><span>Favoriete onderwerpen</span></h2></div><table class="kblocktable" id="kflattable"><tbody><tr class="krow2"><td class="kcol-first kcol-ktopicreplies"><strong>114</strong> Reacties</td><td class="kcol-mid kcol-ktopictitle"><div class="ktopic-title-cover"><a href="/index.php/forum-hoofdmenu-37/reisvoorbereiding-en-veiligheid/610877-gentlemen-never-sail-to-windward-maar" class="ktopic-title km" rel="follow">Gentlemen never sail to windward... maar</a><span class="kicon kfavoritestar" title="Favoriet"></span></div><div class="ktopic-details"><span class="ktopic-category"> Categorie: <a href="/index.php/forum-hoofdmenu-37/reisvoorbereiding-en-veiligheid">Reisvoorbereiding en veiligheid</a></span></div><div class="ktopic-details-kcategory"><span class="ktopic-posted-time" title="3 maanden 1 week geleden">x</span> <span class="ktopic-by ks">door <a class="kwho-user" href="https://zeilersforum.nl/index.php/mijn-gegevens-mijn-menu-21/bape">bape</a></span></div></td></tr></tbody></table></div></form><table class="klist-actions"><tbody><tr><td class="klist-actions-info-all"><strong>1</strong> Onderwerpen</td></tr></tbody></table>"#
+    let page = ForumParser.parseTopics(list, url: ForumClient.myFavoritesUrl)
+    check(page.topics.count == 1 && page.topics.first?.title == "Gentlemen never sail to windward... maar" && page.topics.first?.url == topic,
+          "gevulde lijst met favorieten")
+}
+
 section("Privéberichten: losse links en verzendbevestiging") { _ in
     func links(_ html: String) -> [String] {
         guard let el = try? SwiftSoup.parse("<div>\(html)</div>").select("div").first() else { return [] }

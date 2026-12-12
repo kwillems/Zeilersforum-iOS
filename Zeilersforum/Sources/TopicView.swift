@@ -21,6 +21,8 @@ struct TopicView: View {
     @State private var totalPages = 1
     @State private var perPage = 25
     @State private var replyUrl: String?
+    /// Favoriet en abonnement van dit onderwerp (knoppen van de site).
+    @State private var flags = TopicFlags()
     @State private var readers: [OnlineMember]?
     @State private var forumName = ""
     @State private var forumUrl: String?
@@ -566,6 +568,20 @@ struct TopicView: View {
                 if totalPages > 1 {
                     Button { pageInput = ""; askPage = true } label: { Label("Naar pagina…", systemImage: "number") }
                 }
+                // Favoriet en abonnement: alleen als je bent ingelogd en de site de knoppen geeft.
+                if app.status.loggedIn, flags.hasAny {
+                    Divider()
+                    if let u = flags.favoriteUrl {
+                        Button { Task { await toggleFlag(u, message: flags.isFavorite ? "Uit favorieten gehaald" : "Toegevoegd aan favorieten") } } label: {
+                            Label(flags.isFavorite ? "Uit favorieten halen" : "Toevoegen aan favorieten", systemImage: flags.isFavorite ? "star.fill" : "star")
+                        }
+                    }
+                    if let u = flags.subscribeUrl {
+                        Button { Task { await toggleFlag(u, message: flags.isSubscribed ? "Abonnement opgezegd" : "Geabonneerd: je krijgt een mail bij nieuwe reacties") } } label: {
+                            Label(flags.isSubscribed ? "Abonnement opzeggen" : "Abonneren op reacties", systemImage: flags.isSubscribed ? "bell.slash" : "bell")
+                        }
+                    }
+                }
                 Divider()
                 if let u = URL(string: baseUrl) {
                     ShareLink(item: u) { Label("Delen", systemImage: "square.and.arrow.up") }
@@ -602,6 +618,7 @@ struct TopicView: View {
         totalPages = max(p.totalPages, p.page)
         perPage = p.perPage
         replyUrl = p.replyUrl ?? replyUrl
+        if p.flags.hasAny { flags = p.flags } else if !p.loggedIn { flags = TopicFlags() }
         if p.readers != nil { readers = p.readers }
         if !p.forumName.isEmpty { forumName = p.forumName; forumUrl = p.forumUrl }
     }
@@ -990,6 +1007,18 @@ struct TopicView: View {
             show(Banner(text: "\(name) wordt genegeerd", ignored: name))
         } else {
             app.ignored.unignore(name)
+        }
+    }
+
+    /// Klikt de knop van de site aan. Stuurt de site de onderwerppagina terug, dan komt de nieuwe stand daaruit;
+    /// anders (doorverwijzing, tussenpagina) wordt het onderwerp opnieuw geladen, met de echte stand.
+    private func toggleFlag(_ actionUrl: String, message: String) async {
+        do {
+            let new = try await app.client.toggleTopicFlag(actionUrl)
+            show(Banner(text: message))
+            if let new { flags = new } else { await refresh() }
+        } catch {
+            show(Banner(text: describe(error)))
         }
     }
 

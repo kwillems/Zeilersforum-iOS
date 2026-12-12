@@ -43,6 +43,10 @@ public actor ForumClient {
     public static let searchUrlBase = "\(base)/index.php/forum-hoofdmenu-37/zoeken"
     public static let myStartedUrl = "\(base)/index.php/forum-hoofdmenu-37/topics/user/mode-started"
     public static let myPostedUrl = "\(base)/index.php/forum-hoofdmenu-37/topics/user/mode-posted"
+    /// Je favoriete onderwerpen (menu "Favorieten" van het forum).
+    public static let myFavoritesUrl = "\(base)/index.php/forum-hoofdmenu-37/favorieten"
+    /// Onderwerpen waarop je bent geabonneerd (op de site niet in het menu, wel als pagina).
+    public static let mySubscriptionsUrl = "\(base)/index.php/forum-hoofdmenu-37/topics/user/mode-subscriptions"
     public static let pmUrl = "\(base)/index.php/component/uddeim/"
     /// Zelfde adres als de knop "Voorbeeld" op de site gebruikt.
     public static let previewUrl = "\(base)/index.php/forum-hoofdmenu-37/topic/edit?format=raw"
@@ -848,6 +852,17 @@ public actor ForumClient {
         let mesid = regex(#"/edit/(\d+)"#).group(1, in: form.postUrl)
         _ = try await submit(kept, subject: subject.trimmed.isEmpty ? form.subject : subject, message: message,
                              uploads: uploads, succeeded: ForumParser.editSucceeded, focusPost: mesid)
+    }
+
+    /// Zet een favoriet of abonnement aan of uit, via de knop van de site (TopicFlags). Geeft de nieuwe stand terug,
+    /// of nil als de site geen onderwerppagina terugstuurde (dan opnieuw laden). Zelfde als in de Android-app.
+    public func toggleTopicFlag(_ actionUrl: String) async throws -> TopicFlags? {
+        let html = try await getAsMember(actionUrl)
+        guard ForumParser.isLoggedIn(html) else { throw NotLoggedInError() }
+        // De lijsten "Favorieten" en "Abonnementen" veranderen hierdoor; opgeslagen kopieën niet meer gebruiken.
+        for u in [Self.myFavoritesUrl, Self.mySubscriptionsUrl] { cache?.remove(cacheKey(u)) }
+        let flags = ForumParser.topicFlags(html, url: actionUrl)
+        return flags.hasAny ? flags : nil
     }
 
     /// Verwijdert een eigen bericht via de link "Verwijder" (bevat het beveiligingstoken van de site).

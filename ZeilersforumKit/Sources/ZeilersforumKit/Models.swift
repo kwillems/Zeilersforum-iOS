@@ -200,6 +200,21 @@ public struct TopicPage: Sendable {
     /// Forum (categorie) waarin het onderwerp staat, uit het kruimelpad.
     public var forumName: String
     public var forumUrl: String?
+    /// Favoriet en abonnement (alleen als je bent ingelogd; de knoppen van de site zelf).
+    public var flags = TopicFlags()
+}
+
+/// De knoppen "Favoriet" en "Abonneer" van een onderwerp, met de beveiligingscode van de site. Is het al gekozen,
+/// dan wijst de link naar het terugdraaien (task-unfavorite, task-unsubscribe). Zelfde als in de Android-app.
+public struct TopicFlags: Sendable, Equatable {
+    public var favoriteUrl: String?
+    public var isFavorite = false
+    public var subscribeUrl: String?
+    public var isSubscribed = false
+    public var hasAny: Bool { favoriteUrl != nil || subscribeUrl != nil }
+    public init(favoriteUrl: String? = nil, isFavorite: Bool = false, subscribeUrl: String? = nil, isSubscribed: Bool = false) {
+        self.favoriteUrl = favoriteUrl; self.isFavorite = isFavorite; self.subscribeUrl = subscribeUrl; self.isSubscribed = isSubscribed
+    }
 }
 
 // MARK: - Privéberichten (uddeIM)

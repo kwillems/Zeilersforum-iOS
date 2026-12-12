@@ -182,8 +182,23 @@ public enum ForumParser {
             loggedIn: isLoggedIn(doc),
             readers: parseReaders(doc),
             forumName: forum?.txt.trimmed ?? "",
-            forumUrl: forum.map { fixUrl($0.abs("href")) }
+            forumUrl: forum.map { fixUrl($0.abs("href")) },
+            flags: topicFlags(doc)
         )
+    }
+
+    /// De knoppen Favoriet en Abonneer (zie TopicFlags). "task-unfavorite" en "task-unsubscribe" bevatten
+    /// "task-favorite" en "task-subscribe" niet, dus de twee standen zijn niet te verwarren.
+    public static func topicFlags(_ html: String, url: String) -> TopicFlags { topicFlags(parseDoc(html, url)) }
+
+    static func topicFlags(_ doc: Document) -> TopicFlags {
+        func find(_ kind: String) -> (String, Bool)? {
+            if let a = doc.one("a[href*=/task-un\(kind)]") { return (fixUrl(a.abs("href")), true) }
+            if let a = doc.one("a[href*=/task-\(kind)]") { return (fixUrl(a.abs("href")), false) }
+            return nil
+        }
+        let fav = find("favorite"), sub = find("subscribe")
+        return TopicFlags(favoriteUrl: fav?.0, isFavorite: fav?.1 ?? false, subscribeUrl: sub?.0, isSubscribed: sub?.1 ?? false)
     }
 
     /// Laatste categorie in het kruimelpad (het element vóór het onderwerp zelf).

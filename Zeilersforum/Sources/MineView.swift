@@ -7,20 +7,24 @@ import ZeilersforumKit
 /// Tabblad Mijn: onderwerpen waaraan je hebt meegedaan of die je zelf bent gestart.
 struct MineView: View {
     @Environment(AppModel.self) private var app
-    @State private var started = false
+    /// 0 Meegedaan, 1 Zelf gestart, 2 Favorieten, 3 Abonnementen.
+    @State private var mode = 0
+    private static let urls = [ForumClient.myPostedUrl, ForumClient.myStartedUrl,
+                               ForumClient.myFavoritesUrl, ForumClient.mySubscriptionsUrl]
 
     var body: some View {
         Group {
             if app.status.username == nil {
                 LoginPrompt(text: "Log in om de onderwerpen te zien waaraan je hebt meegedaan of die je zelf bent gestart.")
             } else {
-                TopicListView(url: started ? ForumClient.myStartedUrl : ForumClient.myPostedUrl,
-                              title: "Mijn", needsLogin: true)
-                    .id(started)
+                TopicListView(url: Self.urls[mode], title: "Mijn", needsLogin: true)
+                    .id(mode)
                     .safeAreaInset(edge: .top) {
-                        Picker("Onderwerpen", selection: $started) {
-                            Text("Meegedaan").tag(false)
-                            Text("Zelf gestart").tag(true)
+                        Picker("Onderwerpen", selection: $mode) {
+                            Text("Meegedaan").tag(0)
+                            Text("Zelf gestart").tag(1)
+                            Text("Favorieten").tag(2)
+                            Text("Abonnementen").tag(3)
                         }
                         .pickerStyle(.segmented)
                         .readingColumn()
