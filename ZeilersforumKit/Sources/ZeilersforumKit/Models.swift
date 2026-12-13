@@ -39,6 +39,9 @@ public struct TopicsPage: Sendable {
     public var loggedIn: Bool
     /// Knop "Markeer forum als gelezen" van een categorie (alleen ingelogd; met de beveiligingscode van de site).
     public var markReadUrl: String? = nil
+    /// Sessie waarin de pagina is opgehaald; de knoppen erop (met de beveiligingscode van die sessie) worden alleen in
+    /// die sessie gebruikt. nil = niet vers opgehaald (opgeslagen kopie): dan eerst verversen. Zelfde als Android.
+    public var session: Int? = nil
 }
 
 public enum MemberRole: String, Sendable {
@@ -204,6 +207,8 @@ public struct TopicPage: Sendable {
     public var forumUrl: String?
     /// Favoriet en abonnement (alleen als je bent ingelogd; de knoppen van de site zelf).
     public var flags = TopicFlags()
+    /// Sessie waarin de pagina is opgehaald (zie TopicsPage.session); voor favoriet, abonnement en verwijderen.
+    public var session: Int? = nil
 }
 
 /// De knoppen "Favoriet" en "Abonneer" van een onderwerp, met de beveiligingscode van de site. Is het al gekozen,

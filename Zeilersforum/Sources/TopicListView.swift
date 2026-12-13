@@ -73,6 +73,8 @@ struct TopicListView: View {
     @State private var createUrl: String?
     /// Knop "Markeer forum als gelezen" van een categorie (van de site).
     @State private var markReadUrl: String?
+    /// Sessie waarin markReadUrl is opgehaald (de beveiligingscode hoort daarbij; I1).
+    @State private var markReadSession: Int?
     @State private var confirmMarkRead = false
     @State private var markReadError: String?
     @State private var loading = false
@@ -231,7 +233,7 @@ struct TopicListView: View {
                 guard let u = markReadUrl else { return }
                 Task {
                     do {
-                        try await app.client.markCategoryRead(u, categoryUrl: url)
+                        try await app.client.markCategoryRead(u, categoryUrl: url, pageSession: markReadSession)
                         app.showToast("\(title) is als gelezen gemarkeerd")
                         await reload()
                     }
@@ -333,6 +335,7 @@ struct TopicListView: View {
         perPage = p.perPage
         if p.createUrl != nil || replace { createUrl = p.createUrl }
         if p.markReadUrl != nil || replace { markReadUrl = p.markReadUrl }
+        if let s = p.session { markReadSession = s }
     }
 
     private func firstLoad() async {

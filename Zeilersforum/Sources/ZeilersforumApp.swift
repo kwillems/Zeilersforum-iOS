@@ -82,9 +82,9 @@ final class AppModel {
         let client = client
         // Sessie voorbij (uitloggen of ander account): opgeslagen foto's weg en lopende foto-verzoeken afbreken.
         Task { await client.setOnSessionWipe {
-            ImagePipeline.session.getAllTasks { $0.forEach { $0.cancel() } }
-            URLCache.shared.removeAllCachedResponses()
+            // Breekt lopende foto's af en geeft de foto's een nieuwe, lege schijfcache (zie ImagePipeline.clear).
             ImagePipeline.shared.clear()
+            URLCache.shared.removeAllCachedResponses()
         } }
         Task { [weak self] in
             for await s in await client.statusUpdates() { self?.status = s }
@@ -317,6 +317,13 @@ struct TabStack<Root: View>: View {
             }
         }
         .onChange(of: composer.kind?.id) { app.composing = composer.kind != nil }
+        // Ander account of uitgelogd: ook het open schrijfvak en de geopende schermen van dit tabblad horen bij de
+        // vorige sessie; weg ermee (broncodereview 13 december 2026, I2). De inhoud van het tabblad zelf begint al
+        // opnieuw via .id(accountKey).
+        .onChange(of: app.status.session) {
+            composer.close()
+            path = NavigationPath()
+        }
         .restoringSizeClass()
     }
 

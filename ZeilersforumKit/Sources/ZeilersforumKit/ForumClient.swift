@@ -81,7 +81,8 @@ public actor ForumClient {
         config.httpAdditionalHeaders = ["User-Agent": Self.userAgent, "Accept-Language": "nl-NL,nl;q=0.9"]
         // Doorverwijzingen alleen naar het forum zelf (veiligheidsreview 3.1.0, H-01).
         session = URLSession(configuration: config, delegate: ForumOnlyRedirects(), delegateQueue: nil)
-        cookies = CookieKeeper(storage: storage, directory: dir)
+        let store = credentials
+        cookies = CookieKeeper(storage: storage, directory: dir) { store.blocked }
         self.credentials = credentials
         cache = PageCache(directory: dir)
         self.defaults = defaults
@@ -336,6 +337,37 @@ public actor ForumClient {
         }
     }
 
+    /// Een actie via een link van de site (favoriet, abonnement, categorie als gelezen, bericht verwijderen; de link
+    /// bevat de beveiligingscode van de sessie). Anders dan get: alleen in de sessie [epoch] waarin de link is
+    /// opgehaald, gecontroleerd vlak vóór het versturen, en hooguit één keer: geen herhaling bij een serverfout (de
+    /// eerste kan al verwerkt zijn), en na opnieuw inloggen niet opnieuw versturen (de code hoort bij de oude
+    /// sessie). Bij twijfel haalt de aanroeper de stand opnieuw op (broncodereview 13 december 2026, I1). Zelfde als
+    /// Android.
+    private func action(_ url: String, epoch planned: Int?) async throws -> String {
+        guard let epoch = planned else { throw ForumError("Even wachten tot de pagina is ververst, en probeer het dan nog eens") }
+        guard let u = URL(string: ForumParser.fixUrl(url)), ForumUrls.isForum(u) else { throw ForumError("Alleen pagina's van zeilersforum.nl") }
+        try checkEpoch(epoch)
+        let req = URLRequest(url: u)
+        let html: String = try await oneAtATimeAfterQuiet {
+            try Task.checkCancellation()
+            try checkEpoch(epoch)
+            let (data, resp) = try await limitedData(for: req)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200..<300).contains(code) else { throw ForumError("Server gaf \(code)") }
+            try checkEpoch(epoch)
+            cookies.persist()
+            let html = decode(data)
+            noteSession(html)
+            return html
+        }
+        if !ForumParser.isLoggedIn(html) {
+            // Sessie op het forum verlopen: opnieuw inloggen voor wat hierna komt, maar deze actie niet herhalen.
+            if credentials.load() != nil { _ = await tryAutoLogin(landing: nil) }
+            throw ForumError("Je was even uitgelogd op het forum. Probeer het nog eens.")
+        }
+        return html
+    }
+
     /// GET als lid: is de sessie verlopen terwijl er inloggegevens zijn opgeslagen, dan eerst
     /// opnieuw inloggen. Anders mist de pagina alles wat alleen voor leden is.
     /// Niet op het adres laten uitkomen: dit is ook voor adressen die iets doen (zoals verwijderen).
@@ -407,7 +439,9 @@ public actor ForumClient {
         if needsLogin && !page.loggedIn { throw NotLoggedInError() }
         track(page.doc, epoch: epoch)
         store(url, page.html, epoch: epoch)
-        return ForumParser.parseTopics(page.doc, url: url)
+        var result = ForumParser.parseTopics(page.doc, url: url)
+        result.session = epoch
+        return result
     }
 
     public func cachedTopicList(_ baseUrl: String, page: Int, perPage: Int = 40) -> TopicsPage? {
@@ -463,7 +497,8 @@ public actor ForumClient {
     private func fetchTopicPage(_ url: String) async throws -> TopicPage {
         let epoch = sessionEpoch
         let fetched = try await forumPage(url)
-        let page = try ForumParser.parseTopic(fetched.doc, url: url)
+        var page = try ForumParser.parseTopic(fetched.doc, url: url)
+        page.session = epoch
         track(fetched.doc, epoch: epoch)
         if !page.posts.isEmpty {
             store(url, fetched.html, epoch: epoch)
@@ -721,9 +756,12 @@ public actor ForumClient {
         topicPrefetch.values.forEach { $0.cancel() }
         pmPrefetch.values.forEach { $0.cancel() }
         listPrefetch = [:]; topicPrefetch = [:]; pmPrefetch = [:]; unreadLookups = [:]
-        cookies.clear()
+        // Wissen met controle: lukt het niet, dan blokkeert de app automatisch inloggen en de bewaarde cookies tot je
+        // zelf weer inlogt (broncodereview 13 december 2026, I4).
+        let cookiesGone = cookies.clear()
         cache?.clear()
-        credentials.clear()
+        let loginGone = credentials.clear()
+        if !(cookiesGone && loginGone) { credentials.block() }
         update { $0 = ForumStatus(); $0.session = sessionEpoch }
         posted = nil
         onSessionWipe?()
@@ -762,7 +800,11 @@ public actor ForumClient {
     }
 
     private func fetchPm(_ url: String) async throws -> PmMessage {
-        try ForumParser.parsePm(try await getLoggedIn(url), url: url)
+        // Het antwoordformulier hoort bij de sessie waarin het is opgehaald (broncodereview 13 december 2026, I2).
+        let epoch = sessionEpoch
+        var m = try ForumParser.parsePm(try await getLoggedIn(url, epoch: epoch), url: url)
+        m.replyForm?.session = epoch
+        return m
     }
 
     public func pmNewForm() async throws -> PostForm {
@@ -781,7 +823,8 @@ public actor ForumClient {
         if copyToMe { fields.append(("copytome", "1")) }
         fields += [("addccinfo", "1"), ("reply", "Verstuur")]
         let (body, type) = Self.multipart(fields, files: [])
-        let epoch = form.session ?? sessionEpoch
+        // Verplicht: een formulier zonder sessie (of van een eerdere) wordt niet verstuurd (I2).
+        guard let epoch = form.session else { throw ForumError("Open het bericht opnieuw en probeer het nog eens") }
         let (html, _) = try await post(form.postUrl, body: body, contentType: type, epoch: epoch)
         if let err = ForumParser.pmSendResult(html, sentText: text) { throw ForumError(err) }
         track(html, epoch: epoch)
@@ -871,18 +914,16 @@ public actor ForumClient {
     }
 
     /// "Markeer forum als gelezen" voor één categorie, via de knop van de site (TopicsPage.markReadUrl).
-    public func markCategoryRead(_ markReadUrl: String, categoryUrl: String) async throws {
-        let html = try await getAsMember(markReadUrl)
-        guard ForumParser.isLoggedIn(html) else { throw NotLoggedInError() }
+    public func markCategoryRead(_ markReadUrl: String, categoryUrl: String, pageSession: Int?) async throws {
+        _ = try await action(markReadUrl, epoch: pageSession)
         listPrefetch = [:]
         for u in [categoryUrl, Self.recentUrl, Self.indexUrl] { cache?.remove(cacheKey(u)) }
     }
 
     /// Zet een favoriet of abonnement aan of uit, via de knop van de site (TopicFlags). Geeft de nieuwe stand terug,
     /// of nil als de site geen onderwerppagina terugstuurde (dan opnieuw laden). Zelfde als in de Android-app.
-    public func toggleTopicFlag(_ actionUrl: String) async throws -> TopicFlags? {
-        let html = try await getAsMember(actionUrl)
-        guard ForumParser.isLoggedIn(html) else { throw NotLoggedInError() }
+    public func toggleTopicFlag(_ actionUrl: String, pageSession: Int?) async throws -> TopicFlags? {
+        let html = try await action(actionUrl, epoch: pageSession)
         // De lijsten "Favorieten" en "Abonnementen" veranderen hierdoor; opgeslagen kopieën niet meer gebruiken.
         for u in [Self.myFavoritesUrl, Self.mySubscriptionsUrl] { cache?.remove(cacheKey(u)) }
         let flags = ForumParser.topicFlags(html, url: actionUrl)
@@ -890,9 +931,8 @@ public actor ForumClient {
     }
 
     /// Verwijdert een eigen bericht via de link "Verwijder" (bevat het beveiligingstoken van de site).
-    public func deletePost(_ deleteUrl: String) async throws {
-        let html = try await getAsMember(deleteUrl)
-        guard ForumParser.isLoggedIn(html) else { throw NotLoggedInError() }
+    public func deletePost(_ deleteUrl: String, pageSession: Int?) async throws {
+        let html = try await action(deleteUrl, epoch: pageSession)
         if let err = ForumParser.deleteError(html) { throw ForumError(err) }
     }
 

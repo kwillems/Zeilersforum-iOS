@@ -23,6 +23,8 @@ struct TopicView: View {
     @State private var replyUrl: String?
     /// Favoriet en abonnement van dit onderwerp (knoppen van de site).
     @State private var flags = TopicFlags()
+    /// Sessie van de laatst vers opgehaalde pagina: daarin horen de knoppen favoriet en abonnement (I1).
+    @State private var flagsSession: Int?
     @State private var readers: [OnlineMember]?
     @State private var forumName = ""
     @State private var forumUrl: String?
@@ -627,6 +629,7 @@ struct TopicView: View {
         perPage = p.perPage
         replyUrl = p.replyUrl ?? replyUrl
         if p.flags.hasAny { flags = p.flags } else if !p.loggedIn { flags = TopicFlags() }
+        if let s = p.session { flagsSession = s }
         if p.readers != nil { readers = p.readers }
         if !p.forumName.isEmpty { forumName = p.forumName; forumUrl = p.forumUrl }
     }
@@ -1025,7 +1028,7 @@ struct TopicView: View {
     /// anders (doorverwijzing, tussenpagina) wordt het onderwerp opnieuw geladen, met de echte stand.
     private func toggleFlag(_ actionUrl: String, message: String) async {
         do {
-            let new = try await app.client.toggleTopicFlag(actionUrl)
+            let new = try await app.client.toggleTopicFlag(actionUrl, pageSession: flagsSession)
             show(Banner(text: message))
             if let new { flags = new } else { await refresh() }
         } catch {
@@ -1045,7 +1048,9 @@ struct TopicView: View {
     private func delete(_ post: Post) async {
         guard let d = post.deleteUrl else { return }
         do {
-            try await app.client.deletePost(d)
+            // De verwijderlink hoort bij de pagina waarop het bericht staat, en bij de sessie daarvan.
+            let session = pages.values.first { $0.posts.contains { $0.id == post.id } }?.session
+            try await app.client.deletePost(d, pageSession: session)
             if let page = pages.first(where: { $0.value.posts.contains { $0.id == post.id } })?.key {
                 if let p = try? await app.client.topicPage(ForumParser.pageUrl(baseUrl, page: page, perPage: perPage)) {
                     pages[page] = p

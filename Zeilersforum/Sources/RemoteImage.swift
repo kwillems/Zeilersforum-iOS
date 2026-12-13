@@ -5,7 +5,7 @@ import ZeilersforumKit
 /// Haalt foto's op en pakt ze verkleind uit, tot de grootte waarop ze getoond worden.
 /// AsyncImage pakt een foto bij elke keer in beeld komen opnieuw uit, op volle grootte;
 /// op een oude iPad geeft dat haperend scrollen. Hier gebeurt het één keer, buiten het tekenen,
-/// en blijft het resultaat in het geheugen. De bestanden zelf staan in URLCache.shared.
+/// en blijft het resultaat in het geheugen. De bestanden zelf staan in een eigen schijfcache per sessie.
 final class ImagePipeline: @unchecked Sendable {
     static let shared = ImagePipeline()
 
@@ -18,21 +18,60 @@ final class ImagePipeline: @unchecked Sendable {
     private let lock = NSLock()
     private var inFlight: [String: Task<CGImage?, Never>] = [:]
     /// Gaat omhoog bij wissen (uitloggen, ander account, "Cache legen"). Een foto die daarna nog binnenkomt, hoort
-    /// bij de vorige sessie: die wordt niet bewaard en niet getoond (broncodereview, 03).
+    /// bij de vorige sessie: die wordt niet bewaard en niet getoond (broncodereview, 03). Het nummer zit ook in de
+    /// sleutels van het geheugen, zodat een oude foto na wissen nooit meer gevonden wordt (review 13 december, I3).
     private var generation = 0
     private func isCurrent(_ g: Int) -> Bool { lock.withLock { generation == g } }
 
-    private static func key(_ url: URL, _ maxPixels: Int) -> String { "\(maxPixels)|\(url.absoluteString)" }
+    private static func key(_ url: URL, _ maxPixels: Int, _ gen: Int) -> String { "\(gen)|\(maxPixels)|\(url.absoluteString)" }
 
-    /// Eigen verbinding voor foto's (veiligheidsreview 3.1.0, M-03): forumcookies gaan alleen naar het forum
-    /// (bijlagen in het Clubhuis), en andere sites kunnen geen cookies zetten.
-    static let session: URLSession = {
-        let config = URLSessionConfiguration.default
-        config.httpCookieStorage = HTTPCookieStorage.shared
-        config.httpCookieAcceptPolicy = .never
-        config.timeoutIntervalForRequest = 30
-        return URLSession(configuration: config)
-    }()
+    /// Verbindingen met een eigen schijfcache, per sessie (broncodereview 13 december 2026, I3). Bij wissen komt er
+    /// een nieuwe; de oude is dan meteen onbereikbaar en wordt daarna leeggemaakt. Twee verbindingen
+    /// (veiligheidsreview 3.1.0, M-03; review 13 december, I5): voor het forum met de forumcookies (bijlagen in het
+    /// Clubhuis), voor andere sites helemaal zonder cookies. Geen enkele site kan cookies zetten.
+    private struct Sessions {
+        let forum: URLSession
+        let external: URLSession
+        let cache: URLCache
+        let dir: URL
+    }
+    private var sessions: Sessions
+
+    private static let dirKey = "mediaCacheDir"
+    private static var cachesRoot: URL { FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0] }
+
+    private static func makeSessions(name: String) -> Sessions {
+        let dir = cachesRoot.appendingPathComponent(name, isDirectory: true)
+        let cache = URLCache(memoryCapacity: 32 << 20, diskCapacity: 300 << 20, directory: dir)
+        func config(forumCookies: Bool) -> URLSessionConfiguration {
+            let c = URLSessionConfiguration.default
+            c.urlCache = cache
+            c.timeoutIntervalForRequest = 30
+            c.httpCookieAcceptPolicy = .never
+            if forumCookies {
+                c.httpCookieStorage = HTTPCookieStorage.shared
+            } else {
+                c.httpCookieStorage = nil
+                c.httpShouldSetCookies = false
+            }
+            return c
+        }
+        return Sessions(forum: URLSession(configuration: config(forumCookies: true)),
+                        external: URLSession(configuration: config(forumCookies: false)), cache: cache, dir: dir)
+    }
+
+    private init() {
+        // De schijfcache van de huidige sessie blijft bewaard tussen keren openen; resten van eerdere sessies weg.
+        let name = UserDefaults.standard.string(forKey: Self.dirKey) ?? "media-\(UUID().uuidString)"
+        UserDefaults.standard.set(name, forKey: Self.dirKey)
+        sessions = Self.makeSessions(name: name)
+        let root = Self.cachesRoot
+        DispatchQueue.global(qos: .utility).async {
+            let others = (try? FileManager.default.contentsOfDirectory(atPath: root.path))?
+                .filter { $0.hasPrefix("media-") && $0 != name } ?? []
+            others.forEach { try? FileManager.default.removeItem(at: root.appendingPathComponent($0)) }
+        }
+    }
 
     /// Per foto: doorverwijzingen naar het eigen netwerk weigeren, en stoppen als de server meldt dat de foto
     /// groter is dan 25 MB.
@@ -50,57 +89,75 @@ final class ImagePipeline: @unchecked Sendable {
         }
     }
 
-    /// Alle uitgepakte foto's uit het geheugen halen (bij "Cache legen").
+    /// Alles van de huidige sessie weg (uitloggen, ander account, "Cache legen"): lopende foto's afgebroken, het
+    /// geheugen leeg, en een nieuwe schijfcache; de oude is meteen onbereikbaar en wordt daarna gewist.
     func clear() {
-        lock.withLock {
+        let name = "media-\(UUID().uuidString)"
+        let old: Sessions = lock.withLock {
             generation += 1
             inFlight.values.forEach { $0.cancel() }
             inFlight = [:]
+            cache.removeAllObjects()
+            let old = sessions
+            sessions = Self.makeSessions(name: name)
+            return old
         }
-        cache.removeAllObjects()
+        UserDefaults.standard.set(name, forKey: Self.dirKey)
+        old.forum.invalidateAndCancel()
+        old.external.invalidateAndCancel()
+        DispatchQueue.global(qos: .utility).async {
+            old.cache.removeAllCachedResponses()
+            try? FileManager.default.removeItem(at: old.dir)
+        }
     }
 
     /// Al uitgepakt? Dan meteen, zonder te wachten (geen knipperen bij terugscrollen).
     func cached(_ url: URL, maxPixels: Int) -> CGImage? {
-        cache.object(forKey: Self.key(url, maxPixels) as NSString)?.image
+        let gen = lock.withLock { generation }
+        return cache.object(forKey: Self.key(url, maxPixels, gen) as NSString)?.image
     }
 
     /// Ophalen en verkleind uitpakken. Vraagt een tweede scherm hetzelfde, dan wacht het op dezelfde klus.
     func image(_ url: URL, maxPixels: Int) async -> CGImage? {
-        let key = Self.key(url, maxPixels)
-        if let hit = cache.object(forKey: key as NSString) { return hit.image }
-        let (task, gen): (Task<CGImage?, Never>, Int) = lock.withLock {
-            if let t = inFlight[key] { return (t, generation) }
+        let (task, gen, key): (Task<CGImage?, Never>, Int, String) = lock.withLock {
             let gen = generation
+            let key = Self.key(url, maxPixels, gen)
+            if let hit = cache.object(forKey: key as NSString) {
+                let image = hit.image
+                return (Task { image }, gen, key)
+            }
+            if let t = inFlight[key] { return (t, gen, key) }
+            let sessions = self.sessions
             let t = Task.detached(priority: .userInitiated) { () -> CGImage? in
                 // Niets uit het eigen netwerk van de lezer (ook niet na een doorverwijzing), hooguit 25 MB.
                 let safe = ForumUrls.secureMedia(url)
+                // Forumcookies alleen naar het forum; andere sites zonder cookies (I5).
+                let session = ForumUrls.isForum(safe) ? sessions.forum : sessions.external
                 guard let host = safe.host, !PrivateAddresses.hostIsPrivate(host),
-                      let (bytes, resp) = try? await Self.session.bytes(for: URLRequest(url: safe), delegate: MediaGuard()),
+                      let (bytes, resp) = try? await session.bytes(for: URLRequest(url: safe), delegate: MediaGuard()),
                       (resp as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
                       // Ook zonder opgegeven grootte: stoppen bij 25 MB.
                       let data = try? await collectAtMost(bytes, max: Int(MediaGuard.maxBytes))
                 else { return nil }
                 // Intussen gewist? Dan ook het bestand niet in de schijfcache laten staan.
                 guard !Task.isCancelled, self.isCurrent(gen) else {
-                    URLCache.shared.removeCachedResponse(for: URLRequest(url: safe))
+                    sessions.cache.removeCachedResponse(for: URLRequest(url: safe))
                     return nil
                 }
                 return Self.downsample(data, maxPixels: maxPixels)
             }
             inFlight[key] = t
-            return (t, gen)
+            return (t, gen, key)
         }
         let image = await task.value
-        // Alleen bewaren en tonen als er sinds het begin niet is gewist.
-        let current: Bool = lock.withLock {
-            guard generation == gen else { return false }
+        // Controleren, bewaren en het wissen gebeuren onder hetzelfde slot: na wissen komt een oude foto nooit meer
+        // in het geheugen, en wordt hij niet getoond (I3).
+        return lock.withLock {
+            guard generation == gen else { return nil }
             inFlight[key] = nil
-            return true
+            if let image { cache.setObject(Box(image), forKey: key as NSString, cost: image.bytesPerRow * image.height) }
+            return image
         }
-        guard current, let image else { return nil }
-        cache.setObject(Box(image), forKey: key as NSString, cost: image.bytesPerRow * image.height)
-        return image
     }
 
     /// Alvast ophalen en uitpakken (voor de foto's van de volgende berichten).

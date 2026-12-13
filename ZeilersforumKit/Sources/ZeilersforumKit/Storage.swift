@@ -12,7 +12,20 @@ public struct CredentialStore: Sendable {
     private let service: String
     public init(service: String = "nl.kwillems.zeilersforum.login") { self.service = service }
 
+    /// Blokkade na een uitlog waarbij het wissen niet bevestigd kon worden: dan geldt er geen bewaarde inlog (geen
+    /// automatisch inloggen) en worden bewaarde cookies niet gebruikt, tot je zelf weer inlogt (broncodereview
+    /// 13 december 2026, I4). Zelfde als Android (LogoutGuard).
+    private var blockKey: String { "logoutBlocked.\(service)" }
+    public var blocked: Bool { UserDefaults.standard.bool(forKey: blockKey) }
+    public func block() { UserDefaults.standard.set(true, forKey: blockKey) }
+    private func lift() { UserDefaults.standard.removeObject(forKey: blockKey) }
+
     public func load() -> Credentials? {
+        if blocked { return nil }
+        return loadRaw()
+    }
+
+    private func loadRaw() -> Credentials? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -33,6 +46,8 @@ public struct CredentialStore: Sendable {
     /// bijgewerkt in plaats van eerst gewist, zodat een mislukte stap geen half resultaat achterlaat.
     @discardableResult
     public func save(_ c: Credentials) -> Bool {
+        // Zelf ingelogd: een eventuele blokkade van een mislukt uitloggen vervalt.
+        lift()
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service]
         let values: [String: Any] = [
             kSecAttrAccount as String: c.username,
@@ -51,8 +66,10 @@ public struct CredentialStore: Sendable {
         let query = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service] as CFDictionary
         for _ in 0..<2 {
             let s = SecItemDelete(query)
-            if s == errSecSuccess || s == errSecItemNotFound, load() == nil { return true }
+            if s == errSecSuccess || s == errSecItemNotFound, loadRaw() == nil { return true }
         }
+        // Niet gelukt: niet meer automatisch inloggen tot je zelf inlogt (I4).
+        block()
         return false
     }
 }
@@ -62,14 +79,22 @@ public struct CredentialStore: Sendable {
 final class CookieKeeper: @unchecked Sendable {
     private let storage: HTTPCookieStorage
     private let file: URL
+    /// true na een uitlog waarbij het wissen niet bevestigd is: dan de bewaarde cookies niet gebruiken (I4).
+    private let blocked: () -> Bool
 
-    init(storage: HTTPCookieStorage, directory: URL) {
+    init(storage: HTTPCookieStorage, directory: URL, blocked: @escaping () -> Bool = { false }) {
         self.storage = storage
         self.file = directory.appendingPathComponent("cookies.plist")
+        self.blocked = blocked
         restore()
     }
 
     private func restore() {
+        if blocked() {
+            // Uitloggen kon het wissen niet bevestigen: niets terugzetten, en nog eens proberen te wissen.
+            _ = clear()
+            return
+        }
         guard let data = try? Data(contentsOf: file),
               let list = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [[String: Any]] else { return }
         for props in list {
@@ -103,12 +128,18 @@ final class CookieKeeper: @unchecked Sendable {
         }
     }
 
-    func clear() {
+    /// Wist de forumcookies, in het geheugen en op schijf; true als dat bevestigd is (I4).
+    @discardableResult
+    func clear() -> Bool {
         storage.cookies?.filter(ForumUrls.isForumCookie).forEach(storage.deleteCookie)
         // Lukt verwijderen niet, dan in elk geval leegmaken (broncodereview iOS, 04).
         if (try? FileManager.default.removeItem(at: file)) == nil, FileManager.default.fileExists(atPath: file.path) {
             try? Data().write(to: file, options: .atomic)
         }
+        let memoryGone = storage.cookies?.contains(where: ForumUrls.isForumCookie) != true
+        let fileGone = !FileManager.default.fileExists(atPath: file.path)
+            || ((try? Data(contentsOf: file))?.isEmpty ?? false)
+        return memoryGone && fileGone
     }
 }
 
