@@ -32,6 +32,9 @@ public struct Posted: Sendable {
     public var topicBase: String
     public var page: TopicPage
     public var focusPost: String?
+    /// De melding van het forum als het bericht nog door een moderator moet worden goedgekeurd (dan staat het er
+    /// nog niet in). Zelfde als Android.
+    public var pendingReview: String? = nil
 }
 
 /// Alle communicatie met zeilersforum.nl. Overgenomen van ForumRepository.kt in de Android-app.
@@ -988,14 +991,20 @@ public actor ForumClient {
     private func rememberPosted(_ html: String, finalUrl: String, focusPost: String?, epoch: Int) {
         guard let page = try? ForumParser.parseTopic(html, url: finalUrl), !page.posts.isEmpty else { return }
         let anchor = finalUrl.after("#", fallback: "")
+        let pending = ForumParser.pendingReview(html)
+        // Je nieuwe bericht: het nummer uit de link, anders het nieuwste bericht op de pagina, maar alleen als dat van
+        // jou is. Wacht je bericht op goedkeuring, dan staat het er nog niet en zou zo een bericht van een ander
+        // "Jouw bericht" worden (13 december 2026). Zelfde als Android.
+        let me = status.username?.lowercased()
+        let newest = page.posts.max { (Int($0.id) ?? 0) < (Int($1.id) ?? 0) }
         let focus = focusPost
             ?? (page.posts.contains { $0.id == anchor } ? anchor : nil)
-            ?? page.posts.max { (Int($0.id) ?? 0) < (Int($1.id) ?? 0) }?.id
+            ?? (pending == nil && me != nil && newest?.author.lowercased() == me ? newest?.id : nil)
         track(html, epoch: epoch)
         store(finalUrl, html, epoch: epoch)
         if page.page >= page.totalPages { store(lastPageKey(finalUrl), html, epoch: epoch) }
         guard epoch == sessionEpoch else { return }
-        posted = Posted(topicBase: ForumParser.baseTopicUrl(finalUrl), page: page, focusPost: focus)
+        posted = Posted(topicBase: ForumParser.baseTopicUrl(finalUrl), page: page, focusPost: focus, pendingReview: pending)
     }
 
     /// Het resultaat van het laatste versturen voor dit onderwerp, één keer; anders nil.

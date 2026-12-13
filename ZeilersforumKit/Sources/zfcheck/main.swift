@@ -447,6 +447,14 @@ section("Opmaak in privéberichten") { _ in
     } else { check(false, "bericht met //-afbeelding") }
 }
 
+section("Bericht wacht op goedkeuring") { _ in
+    let pending = #"<div id="system-message-container"><div class="alert alert-message"><div class="alert-message">Bericht succesvol geplaatst. Het moet eerst door een moderator worden goedgekeurd.</div></div></div>"#
+    check(ForumParser.pendingReview(pending)?.contains("moderator") == true, "melding van het forum gevonden")
+    check(ForumParser.pendingReview(#"<div class="alert-message">Bericht succesvol geplaatst</div>"#) == nil, "gewoon bericht wacht niet")
+    let real = #"<div id="system-message-container"><div class="alert alert-message"><a class="close" data-dismiss="alert">×</a><h4 class="alert-heading">Bericht</h4><div><div class="alert-message">Bericht succesvol geplaatst. Het wordt beoordeeld door een moderator voordat het wordt gepubliceerd op het forum.</div></div></div></div>"#
+    check(ForumParser.pendingReview(real)?.hasPrefix("Bericht succesvol geplaatst. Het wordt beoordeeld") == true, "echte melding zonder kruisje en kop")
+}
+
 section("Favorieten en abonnementen") { _ in
     let topic = "https://zeilersforum.nl/index.php/forum-hoofdmenu-37/reisvoorbereiding-en-veiligheid/610877-gentlemen-never-sail-to-windward-maar"
     func buttons(_ fav: String, _ sub: String) -> String {

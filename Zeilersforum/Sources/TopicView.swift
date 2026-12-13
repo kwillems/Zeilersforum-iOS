@@ -844,8 +844,10 @@ struct TopicView: View {
             let adjacent = pages.isEmpty || pages[posted.page.page] != nil || pages[posted.page.page - 1] != nil || pages[posted.page.page + 1] != nil
             if !adjacent { pages = [:]; topId = nil }
             apply(posted.page)
-            scrollTarget = posted.focusPost
+            // Wacht het bericht op goedkeuring, dan naar het einde (waar het later komt), met de melding van het forum.
+            scrollTarget = posted.focusPost ?? (posted.pendingReview != nil ? posted.page.posts.last?.id : nil)
             if let f = posted.focusPost { highlight = Highlight(post: f, label: "Jouw bericht") }
+            if let msg = posted.pendingReview { show(Banner(text: msg)) }
         } else {
             await refresh()
         }

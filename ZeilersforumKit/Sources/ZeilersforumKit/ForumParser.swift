@@ -898,6 +898,21 @@ public enum ForumParser {
         parseDoc(html).one("div.alert-error, div.alert-danger")?.txt.nilIfBlank
     }
 
+    /// Wacht het bericht op goedkeuring door een moderator (zoals in "Te koop aangeboden")? Dan de melding van het
+    /// forum zelf; anders nil. Zelfde als Android (13 december 2026).
+    public static func pendingReview(_ html: String) -> String? {
+        let doc = parseDoc(html)
+        // Zonder het sluitkruisje en de kop ("Bericht") van het meldvak; de kortste treffer is de melding zelf.
+        // Echte tekst (13 december 2026): "Bericht succesvol geplaatst. Het wordt beoordeeld door een moderator
+        // voordat het wordt gepubliceerd op het forum."
+        doc.all("button, a.close, .close, h4, .alert-heading").forEach { _ = try? $0.remove() }
+        let candidates = doc.all("div.alert-message, dl#system-message dd, #system-message-container .alert, div.alert, div.kmessage")
+            .map { $0.txt.trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "× ")) }
+            .filter { !$0.isEmpty && $0.count < 400 && $0.range(of: "moderator", options: .caseInsensitive) != nil }
+        if let hit = candidates.min(by: { $0.count < $1.count }) { return hit }
+        return regex(#"succesvol\s+geplaatst[^<]{0,200}moderator[^<]{0,200}"#, caseInsensitive: true).group(0, in: html)?.trimmed
+    }
+
     public static func pageError(_ html: String) -> String? { pageError(parseDoc(html)) }
 
     static func pageError(_ doc: Document) -> String? {
