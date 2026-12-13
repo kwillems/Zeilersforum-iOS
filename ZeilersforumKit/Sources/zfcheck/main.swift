@@ -412,6 +412,41 @@ section("Alles als gelezen markeren") { _ in
     check(catPage.markReadUrl == "\(cat)/task-markread?abc123=1", "knop per categorie")
 }
 
+section("Opmaak in privéberichten") { _ in
+    // Echte opbouw van een testbericht (13 december 2026), zelfde als Android PmFormattingTest.
+    let html = """
+    <div class="uddeim-messageheader"><div class="uddeim-messagefrom"><a href="/x">kwillems</a> 13 December 2026, 11:35</div></div>
+    <div class="uddeim-messagebody">
+     1 <span style="font-weight: bold">vet</span> <span style="font-style: italic">cursief</span> <span style="text-decoration: underline">onderstreept</span>
+     <br>3 <span style="color: #FF0000">rood-hex</span>
+     <br>4 <font size="1&quot;">size1</font> <font size="3&quot;">size3</font> <font size="5&quot;">size5</font>
+     <br>8 <img src="http://https://www.zeilersforum.nl/images/site_layout/ZF-logo-header.png" border="0">
+     <br>10 smiley <img src="https://zeilersforum.nl/components/com_uddeim/templates/default/images/emoticon_smile.gif" alt="" border="0" align="middle"> einde
+    </div>
+    """
+    guard let m = try? ForumParser.parsePm(html, url: "https://zeilersforum.nl/index.php?option=com_uddeim&task=show&messageid=1") else {
+        check(false, "bericht gelezen"); return
+    }
+    let text = m.blocks.compactMap { if case .text(let h) = $0 { h } else { nil } }.joined(separator: " ")
+    check(text.contains("<b>vet</b>") && text.contains("<i>cursief</i>") && text.contains("<u>onderstreept</u>"), "vet, cursief, onderstreept")
+    check(text.contains("color: #FF0000"), "kleur blijft")
+    check(text.contains("font-size: 70%\">size1") && text.contains("font-size: 150%\">size5") && !text.contains("<font"), "groottes")
+    check(text.contains("smiley 🙂 einde"), "smiley wordt emoji")
+    let images = m.blocks.compactMap { if case .image(let src, _) = $0 { src } else { nil } }
+    check(images == ["https://zeilersforum.nl/images/site_layout/ZF-logo-header.png"], "afbeelding hersteld (http://https://)")
+    check(ForumParser.pmSmileys.count == 13 && ForumParser.pmSmileys.first?.code == ":)", "smileys van uddeIM")
+    let e = EditorText("")
+    check(BBCode.pmImage(e, url: "https://zeilersforum.nl/a.png").text == "[img]zeilersforum.nl/a.png[/img]"
+          && BBCode.pmImage(e, url: "http://x.nl/a.png").text == "[img]x.nl/a.png[/img]", "afbeelding zonder schema (alleen https)")
+    if let m2 = try? ForumParser.parsePm(#"<div class="uddeim-messageheader"><div class="uddeim-messagefrom"><a href="/x">a</a></div></div><div class="uddeim-messagebody"><img src="http://www.x.nl/a.png"></div>"#, url: "https://zeilersforum.nl/x?messageid=1") {
+        check(m2.blocks.contains { if case .image(let s, _) = $0 { s == "https://www.x.nl/a.png" } else { false } }, "http-afbeelding via https getoond")
+        _ = m2
+    } else { check(false, "bericht met http-afbeelding") }
+    if let m3 = try? ForumParser.parsePm(#"<div class="uddeim-messageheader"><div class="uddeim-messagefrom"><a href="/x">a</a></div></div><div class="uddeim-messagebody"><img src="http:////x.nl/a.png"></div>"#, url: "https://zeilersforum.nl/x?messageid=1") {
+        check(m3.blocks.contains { if case .image(let s, _) = $0 { s == "https://x.nl/a.png" } else { false } }, "[img]//… (http:////) via https getoond")
+    } else { check(false, "bericht met //-afbeelding") }
+}
+
 section("Favorieten en abonnementen") { _ in
     let topic = "https://zeilersforum.nl/index.php/forum-hoofdmenu-37/reisvoorbereiding-en-veiligheid/610877-gentlemen-never-sail-to-windward-maar"
     func buttons(_ fav: String, _ sub: String) -> String {

@@ -363,10 +363,58 @@ public enum ForumParser {
         "unsure": "🤔", "w00t": "🤩", "wassat": "😮", "whistling": "😗", "woohoo": "🥳",
         "alien": "👽", "angel": "😇", "pouty": "😤", "heart": "❤️", "unhappy": "😞",
         "crying": "😢", "kiss": "😘", "tongueout": "😛", "evil": "😈",
+        // Privéberichten (uddeIM): emoticon_<naam>.gif
+        "emoticon_smile": "🙂", "emoticon_sad": "🙁", "emoticon_tongue": "😛", "emoticon_crossed": "🤐",
+        "emoticon_angry": "😠", "emoticon_blush": "😊", "emoticon_cool": "😎", "emoticon_heart": "❤️",
+        "emoticon_kiss": "😘", "emoticon_laughing": "😄", "emoticon_shocked": "😮", "emoticon_wink": "😉",
+        "emoticon_wondering": "🤔",
     ]
 
     private static func isSmiley(_ img: Element) -> Bool {
-        img.hasClass("bbcode_smiley") || img.at("src").contains("/emoticons/")
+        let src = img.at("src")
+        return img.hasClass("bbcode_smiley") || src.contains("/emoticons/")
+            || (src.contains("/com_uddeim/") && src.afterLast("/").hasPrefix("emoticon_"))
+    }
+
+    /// De smileys van de privéberichten (uddeIM), zoals de smileybalk op de site ze invoegt (nagegaan december 2026).
+    /// Het antwoordformulier onder een bericht heeft geen smileybalk, daarom een vaste lijst. Zelfde als Android.
+    public static let pmSmileys: [Smiley] = [
+        (":)", "smile"), (":(", "sad"), (":P", "tongue"), (":x", "crossed"), (":angry:", "angry"),
+        (":blush:", "blush"), ("B)", "cool"), (":*", "heart"), (":kiss:", "kiss"), (":laugh:", "laughing"),
+        (":ohmy:", "shocked"), (";)", "wink"), (":?", "wondering"),
+    ].map { Smiley(code: $0.0, image: "https://zeilersforum.nl/components/com_uddeim/templates/default/images/emoticon_\($0.1).gif") }
+
+    /// uddeIM schrijft opmaak anders dan het forum: vet/cursief/onderstreept als `span style`, grootte als `font size`
+    /// (met een losse "), en voor een [img] met https zet het er nog eens http:// voor. Hier omgezet naar wat de
+    /// weergave kent. Zelfde als Android (`normalizePmBody`).
+    @discardableResult
+    public static func normalizePmBody(_ body: Element) -> Element {
+        for span in body.all("span[style]") {
+            let style = span.at("style").lowercased().replacingOccurrences(of: " ", with: "")
+            let tag: String? = style.contains("font-weight:bold") ? "b"
+                : style.contains("font-style:italic") ? "i"
+                : style.contains("text-decoration:underline") ? "u" : nil
+            if let tag { _ = try? span.tagName(tag); _ = try? span.removeAttr("style") }
+        }
+        let scale = [1: 70, 2: 85, 4: 120, 5: 150, 6: 180]
+        for font in body.all("font[size]") {
+            let size = Int(font.at("size").filter(\.isNumber)) ?? 3
+            if let pct = scale[size] {
+                _ = try? font.tagName("span"); _ = try? font.removeAttr("size")
+                _ = try? font.attr("style", "font-size: \(pct)%")
+            } else {
+                _ = try? font.unwrap()
+            }
+        }
+        for img in body.all("img[src]") {
+            let src = img.at("src")
+            // Eerst "http://https://" herstellen, daarna http als https tonen (de app haalt niets via http, en zet
+            // een afbeelding zonder schema in een privébericht, waar uddeIM "http://" voor zet).
+            let fixed = src.replacingOccurrences(of: #"^http://(?=https?://)"#, with: "", options: .regularExpression)
+                .replacingOccurrences(of: "^http:/{2,}", with: "https://", options: .regularExpression)
+            if fixed != src { _ = try? img.attr("src", fixed) }
+        }
+        return body
     }
 
     private static func smileyText(_ img: Element) -> String {
@@ -608,7 +656,7 @@ public enum ForumParser {
             partnerUrl: who.map { fixUrl($0.abs("href")) },
             avatar: header.one("img.uddeim-tn").map { fixUrl($0.abs("src")) },
             date: date,
-            blocks: body.map { contentBlocks(linkifyPlainUrls($0)) } ?? [],
+            blocks: body.map { contentBlocks(linkifyPlainUrls(normalizePmBody($0))) } ?? [],
             replyForm: form,
             plainText: body.map(plainText) ?? ""
         )
@@ -679,7 +727,9 @@ public enum ForumParser {
 
     private static func hiddenForm(_ f: Element) -> PostForm {
         let fields = f.all("input[type=hidden]").filter { !$0.at("name").isEmpty }.map { ($0.at("name"), $0.at("value")) }
-        return PostForm(postUrl: f.abs("action"), fields: fields, subject: "")
+        var form = PostForm(postUrl: f.abs("action"), fields: fields, subject: "")
+        form.smileys = pmSmileys
+        return form
     }
 
     /// Het formulier voor een nieuw privébericht.

@@ -82,6 +82,13 @@ public enum BBCode {
     }
 
     public static func image(_ v: EditorText, url: String) -> EditorText { insert(v, "[img]\(withScheme(url))[/img]") }
+    /// Afbeelding in een privébericht (uddeIM): alleen https. Het adres gaat zonder "https://" de tekst in, want uddeIM
+    /// zet er zelf een schema voor en maakt van een https-adres "http://https://…" (stuk, ook op de site). Een
+    /// http-adres wordt eerst https. De app haalt de afbeelding altijd via https op. Zelfde als Android.
+    public static func pmImage(_ v: EditorText, url: String) -> EditorText {
+        let u = withScheme(url).replacingOccurrences(of: "^https?://", with: "", options: [.regularExpression, .caseInsensitive])
+        return insert(v, "[img]\(u)[/img]")
+    }
     public static func video(_ v: EditorText, url: String) -> EditorText { insert(v, "[video]\(withScheme(url))[/video]") }
 
     /// Voegt https:// toe als een adres zonder begint (bijv. "www.zeilersforum.nl").

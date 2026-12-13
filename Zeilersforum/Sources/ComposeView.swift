@@ -205,6 +205,7 @@ struct ComposeView: View {
         FormatBar(value: $value, hasSmileys: !(form?.smileys.isEmpty ?? true),
                   canAttach: !kind.isPm && uploadCount < ForumClient.maxAttachments,
                   canPreview: !kind.isPm,
+                  pm: kind.isPm,
                   photoItems: $photoItems,
                   maxPhotos: ForumClient.maxAttachments - uploadCount,
                   onSmileys: { showSmileys = true },
@@ -397,6 +398,10 @@ private struct FormatBar: View {
     let hasSmileys: Bool
     let canAttach: Bool
     let canPreview: Bool
+    /// Privébericht (uddeIM): alleen wat uddeIM kent, zoals de knoppen op de site: vet, cursief, onderstrepen, link,
+    /// lijsten, kleur, grootte 1-4, smileys en afbeelding (alleen https, zie `BBCode.pmImage`). Geen doorhalen,
+    /// citaat, code, spoiler, centreren of video. Nagegaan december 2026.
+    var pm = false
     @Binding var photoItems: [PhotosPickerItem]
     let maxPhotos: Int
     let onSmileys: () -> Void
@@ -423,8 +428,10 @@ private struct FormatBar: View {
                 tool("bold", "Vet") { value = BBCode.bold(value) }
                 tool("italic", "Cursief") { value = BBCode.italic(value) }
                 tool("underline", "Onderstrepen") { value = BBCode.underline(value) }
-                tool("strikethrough", "Doorhalen") { value = BBCode.strike(value) }
-                tool("text.quote", "Citaat") { value = BBCode.quote(value) }
+                if !pm {
+                    tool("strikethrough", "Doorhalen") { value = BBCode.strike(value) }
+                    tool("text.quote", "Citaat") { value = BBCode.quote(value) }
+                }
                 tool("link", "Link") { linkUrl = ""; linkLabel = ""; askLink = true }
                 Menu {
                     Button("Opsomming") { value = BBCode.list(value, ordered: false) }
@@ -434,20 +441,21 @@ private struct FormatBar: View {
                     ForEach(Self.colors, id: \.0) { c in Button(c.1) { value = BBCode.color(value, c.0) } }
                 } label: { icon("paintpalette") }
                 Menu {
-                    ForEach(Self.sizes, id: \.0) { s in Button(s.1) { value = BBCode.size(value, s.0) } }
+                    ForEach(Self.sizes.prefix(pm ? 4 : Self.sizes.count), id: \.0) { s in Button(s.1) { value = BBCode.size(value, s.0) } }
                 } label: { icon("textformat.size") }
                 if hasSmileys { tool("face.smiling", "Smileys", action: onSmileys) }
                 if canAttach {
                     PhotosPicker(selection: $photoItems, maxSelectionCount: max(1, maxPhotos), matching: .images) { icon("photo") }
                     tool("paperclip", "Bestand", action: onFile)
                 }
-                Menu {
+                if pm { tool("photo.badge.plus", "Afbeelding (adres)") { linkUrl = ""; askUrl = .image } }
+                if !pm { Menu {
                     Button("Afbeelding (adres)") { linkUrl = ""; askUrl = .image }
                     Button("Video (adres)") { linkUrl = ""; askUrl = .video }
                     Button("Code") { value = BBCode.code(value) }
                     Button("Spoiler") { value = BBCode.spoiler(value) }
                     Button("Centreren") { value = BBCode.center(value) }
-                } label: { icon("ellipsis.circle") }
+                } label: { icon("ellipsis.circle") } }
                 if canPreview {
                     Button("Voorbeeld", action: onPreview).buttonStyle(.bordered).padding(.leading, 6)
                 }
@@ -464,7 +472,8 @@ private struct FormatBar: View {
             TextField("Adres", text: $linkUrl).plainInput()
             Button("Invoegen") {
                 guard !linkUrl.trimmed.isEmpty, let k = askUrl else { return }
-                value = k == .image ? BBCode.image(value, url: linkUrl) : BBCode.video(value, url: linkUrl)
+                value = k == .image ? (pm ? BBCode.pmImage(value, url: linkUrl) : BBCode.image(value, url: linkUrl))
+                    : BBCode.video(value, url: linkUrl)
             }
             Button("Annuleer", role: .cancel) {}
         }
