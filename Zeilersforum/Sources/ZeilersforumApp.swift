@@ -344,11 +344,13 @@ struct TabStack<Root: View>: View {
             Capsule().fill(Color.secondary.opacity(dragging ? 0.9 : 0.6)).frame(width: 5, height: 44)
         }
         .frame(width: Self.handleWidth)
-        .contentShape(Rectangle())
+        // Grijpvlak ruimer dan de streep (44 punten, de maat die Apple voor vingers aanraadt): ook net ernaast pakt hij.
+        .contentShape(Rectangle().inset(by: -(44 - Self.handleWidth) / 2))
         .offset(x: offset)
         .zIndex(1)
-        .gesture(
-            DragGesture(minimumDistance: 2, coordinateSpace: .global)
+        // Voorrang op het scrollen van het onderwerp en het schrijfvak, ook als je niet precies horizontaal begint.
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 1, coordinateSpace: .global)
                 .onChanged { g in dragging = true; dragOffset = g.translation.width }
                 .onEnded { _ in
                     let new = composer.fraction - offset / totalWidth
