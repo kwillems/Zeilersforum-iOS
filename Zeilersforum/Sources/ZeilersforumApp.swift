@@ -44,6 +44,21 @@ final class AppModel {
     /// Privébericht dat in het geopende bericht is verwijderd: de lijst (MessagesView) neemt het over, met
     /// "Ongedaan maken", net als bij vegen.
     var pmDeleteRequest: PmDeleteRequest?
+    /// Gaat omhoog na "Markeer alles als gelezen": Recent en Forum laden dan opnieuw, zonder tellers.
+    var markedAllRead = 0
+    /// "Markeer als gelezen" bij de tellers van Recent gekozen: vraag om bevestiging (zie markAllReadConfirm).
+    var askMarkAllRead = false
+    /// Korte melding onderin het scherm (zoals een toast op Android); verdwijnt na een paar seconden.
+    var toast: String?
+    private var toastTask: Task<Void, Never>?
+    func showToast(_ text: String) {
+        toast = text
+        toastTask?.cancel()
+        toastTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            if !Task.isCancelled { self?.toast = nil }
+        }
+    }
 
     func markRead(_ topicId: String) { readAt[topicId] = Date() }
 
@@ -110,10 +125,10 @@ struct RootView: View {
     var body: some View {
         TabView(selection: $tab) {
             Group {
-            TabStack { RecentView().id(accountKey).accountAndSettingsButtons() }
+            TabStack { RecentView().id(accountKey) }
                 .tabItem { Label("Recent", systemImage: "clock") }
                 .tag(Tab.recent)
-            TabStack { ForumIndexView().id(accountKey).accountAndSettingsButtons() }
+            TabStack { ForumIndexView().id(accountKey) }
                 .tabItem { Label("Forum", systemImage: "list.bullet.rectangle") }
                 .tag(Tab.forum)
             TabStack { SearchView().id(accountKey).accountAndSettingsButtons() }
@@ -122,13 +137,25 @@ struct RootView: View {
             TabStack { MineView().id(accountKey).accountAndSettingsButtons() }
                 .tabItem { Label("Mijn", systemImage: "person") }
                 .tag(Tab.mine)
-            TabStack { MessagesTab().id(accountKey).accountAndSettingsButtons() }
+            TabStack { MessagesTab().id(accountKey) }
                 .tabItem { Label("Berichten", systemImage: "envelope") }
                 .badge(app.status.pmUnread ?? 0)
                 .tag(Tab.messages)
             }
             .environment(\.selectTab, { tab = $0 })
         }
+        .overlay(alignment: .bottom) {
+            if let t = app.toast {
+                Text(t).font(.subheadline).foregroundStyle(.white)
+                    .padding(.horizontal, 18).padding(.vertical, 12)
+                    .background(Color.black.opacity(0.85), in: Capsule())
+                    .shadow(radius: 6, y: 2)
+                    .padding(.bottom, 90)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .allowsHitTesting(false)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: app.toast)
         .alert("Testversie", isPresented: testNoticeShown) {
             Button("OK", role: .cancel) {}
         } message: { Text(app.testNotice ?? "") }

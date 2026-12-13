@@ -854,6 +854,30 @@ public actor ForumClient {
                              uploads: uploads, succeeded: ForumParser.editSucceeded, focusPost: mesid)
     }
 
+    /// "Markeer alles als gelezen": het formulier van de forumindex versturen. Daarna tellen alle berichten als gelezen
+    /// (op de site niet terug te draaien); de opgeslagen lijsten worden weggegooid zodat de tellers verdwijnen.
+    public func markAllRead() async throws {
+        let epoch = sessionEpoch
+        let page = try await forumPage(Self.indexUrl)
+        guard page.loggedIn else { throw NotLoggedInError() }
+        guard let form = ForumParser.markAllReadForm(page.html, url: Self.indexUrl) else {
+            throw ForumError("De knop \"Markeer alles als gelezen\" staat niet op het forum")
+        }
+        let (result, _) = try await post(form.postUrl, body: Self.formEncode(form.fields),
+                                         contentType: "application/x-www-form-urlencoded", epoch: epoch)
+        guard ForumParser.isLoggedIn(result) else { throw NotLoggedInError() }
+        listPrefetch = [:]
+        for u in [Self.recentUrl, Self.indexUrl] { cache?.remove(cacheKey(u)) }
+    }
+
+    /// "Markeer forum als gelezen" voor één categorie, via de knop van de site (TopicsPage.markReadUrl).
+    public func markCategoryRead(_ markReadUrl: String, categoryUrl: String) async throws {
+        let html = try await getAsMember(markReadUrl)
+        guard ForumParser.isLoggedIn(html) else { throw NotLoggedInError() }
+        listPrefetch = [:]
+        for u in [categoryUrl, Self.recentUrl, Self.indexUrl] { cache?.remove(cacheKey(u)) }
+    }
+
     /// Zet een favoriet of abonnement aan of uit, via de knop van de site (TopicFlags). Geeft de nieuwe stand terug,
     /// of nil als de site geen onderwerppagina terugstuurde (dan opnieuw laden). Zelfde als in de Android-app.
     public func toggleTopicFlag(_ actionUrl: String) async throws -> TopicFlags? {

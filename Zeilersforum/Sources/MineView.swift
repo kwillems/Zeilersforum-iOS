@@ -58,6 +58,8 @@ struct LoginPrompt: View {
 /// Rechtsboven op elk tabblad, zoals in de Android-app: je avatar (inloggen of je account)
 /// en een tandwiel voor de instellingen.
 struct AccountAndSettingsButtons: ViewModifier {
+    /// false: niets tonen (bijvoorbeeld als het scherm niet als tabblad is geopend).
+    var on = true
     @Environment(AppModel.self) private var app
     @State private var showLogin = false
     @State private var showSettings = false
@@ -66,8 +68,8 @@ struct AccountAndSettingsButtons: ViewModifier {
     func body(content: Content) -> some View {
         content
             .toolbar {
-                ToolbarItem(placement: .primaryAction) { account }
-                ToolbarItem(placement: .primaryAction) {
+                // Tandwiel en dan de avatar helemaal rechts (zoals in de meeste apps); knoppen van het scherm links ervan.
+                if on { ToolbarItem(placement: .primaryAction) {
                     // Oranje stipje zolang er een nieuwere versie in de App Store staat (ook na "Later").
                     Button { showSettings = true } label: {
                         if app.storeUpdates.available {
@@ -83,7 +85,8 @@ struct AccountAndSettingsButtons: ViewModifier {
                         }
                     }
                     .accessibilityLabel(app.storeUpdates.available ? "Instellingen, er is een nieuwe versie" : "Instellingen")
-                }
+                } }
+                if on { ToolbarItem(placement: .primaryAction) { account } }
             }
             .sheet(isPresented: $showLogin) { LoginView() }
             .sheet(isPresented: $showSettings) { SettingsSheet() }
@@ -111,7 +114,7 @@ struct AccountAndSettingsButtons: ViewModifier {
 }
 
 extension View {
-    func accountAndSettingsButtons() -> some View { modifier(AccountAndSettingsButtons()) }
+    func accountAndSettingsButtons(_ on: Bool = true) -> some View { modifier(AccountAndSettingsButtons(on: on)) }
 }
 
 /// De instellingen als los venster (via het tandwiel).

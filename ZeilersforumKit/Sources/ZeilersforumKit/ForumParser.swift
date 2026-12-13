@@ -61,7 +61,8 @@ public enum ForumParser {
             createUrl: doc.all("a[href]").map { $0.abs("href") }.first { $0.contains("/topic/create") || $0.contains("layout=create") },
             title: (doc.one("div.kheader h1 span, div.kheader h2 span, div.kheader h3 span")?.txt ?? "")
                 .removingPrefix("Onderwerpen in de categorie:").trimmed,
-            loggedIn: isLoggedIn(doc)
+            loggedIn: isLoggedIn(doc),
+            markReadUrl: doc.one("a[href*=/task-markread]").map { fixUrl($0.abs("href")) }
         )
     }
 
@@ -185,6 +186,16 @@ public enum ForumParser {
             forumUrl: forum.map { fixUrl($0.abs("href")) },
             flags: topicFlags(doc)
         )
+    }
+
+    /// Het formulier "Markeer alles als gelezen" op de forumindex (alleen ingelogd): actie + verborgen velden, met de
+    /// beveiligingscode van de site. Zoals gezien op 13 december 2026: POST naar /index.php/forum-125, task=markread.
+    public static func markAllReadForm(_ html: String, url: String) -> PostForm? {
+        let doc = parseDoc(html, url)
+        guard let f = doc.one("form[name=markAllForumsRead]") else { return nil }
+        let fields = f.all("input[type=hidden]").filter { !$0.at("name").isEmpty }.map { ($0.at("name"), $0.at("value")) }
+        guard fields.contains(where: { $0.0 == "task" && $0.1 == "markread" }) else { return nil }
+        return PostForm(postUrl: fixUrl(f.abs("action")), fields: fields, subject: "")
     }
 
     /// De knoppen Favoriet en Abonneer (zie TopicFlags). "task-unfavorite" en "task-unsubscribe" bevatten

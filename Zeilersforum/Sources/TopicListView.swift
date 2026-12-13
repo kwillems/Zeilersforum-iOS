@@ -15,13 +15,16 @@ struct RecentView: View {
                       title: "Recent",
                       sectionTitle: period == .sinceLastVisit ? "Recente discussies"
                                                               : "Recente discussies · \(period.label.lowercased())",
-                      logoTitle: true, limeHeader: true, showUpdate: true)
-            .id(period)
+                      logoTitle: true, limeHeader: true, showUpdate: true, markAllRead: true)
+            // Tandwiel en avatar zo diep mogelijk: dan komen ze als laatste, helemaal rechts (na de knoppen van Recent).
+            .accountAndSettingsButtons()
+            .id("\(period.rawValue)-\(app.markedAllRead)")
             // Bij openen of terugkomen in de app (hooguit eens per uur) de App Store vragen of er een nieuwere versie is.
             .task { await app.storeUpdates.checkIfDue() }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { Task { await app.storeUpdates.checkIfDue() } }
             }
+            .markAllReadConfirm(isPresented: Binding(get: { app.askMarkAllRead }, set: { app.askMarkAllRead = $0 }))
             .toolbar {
                 // Lime: de periode staat in de kop van de lijst zelf.
                 if style != .lime { ToolbarItem(placement: .primaryAction) {
@@ -52,6 +55,8 @@ struct TopicListView: View {
     var limeHeader = false
     /// Bovenaan de melding als er een nieuwere versie in de App Store staat (bij Recent).
     var showUpdate = false
+    /// Recent: "Markeer als gelezen" naast het kopje, als er iets nieuw is (Lime: in LimeHeader).
+    var markAllRead = false
 
     @Environment(AppModel.self) private var app
     @Environment(\.appStyle) private var style
@@ -66,6 +71,10 @@ struct TopicListView: View {
     @State private var totalPages = 1
     @State private var perPage = 40
     @State private var createUrl: String?
+    /// Knop "Markeer forum als gelezen" van een categorie (van de site).
+    @State private var markReadUrl: String?
+    @State private var confirmMarkRead = false
+    @State private var markReadError: String?
     @State private var loading = false
     @State private var error: String?
     @State private var compose: ComposeKind?
@@ -103,7 +112,14 @@ struct TopicListView: View {
             if style == .lime && limeHeader {
                 LimeHeader(topics: topics.map(withReadCount), reloads: reloads).zfLabelRow(first: true)
             } else if let label = isCategory ? "Onderwerpen" : sectionTitle, !topics.isEmpty {
-                SectionLabel(text: label).zfLabelRow(first: subcategories.isEmpty)
+                HStack {
+                    SectionLabel(text: label)
+                    Spacer()
+                    if markAllRead && app.status.loggedIn && topics.map(withReadCount).contains(where: { $0.newCount > 0 }) {
+                        Button("Markeer als gelezen") { app.askMarkAllRead = true }.font(.subheadline)
+                    }
+                }
+                .zfLabelRow(first: subcategories.isEmpty)
             }
             if style == .lime {
                 // Lime: tegels in rijen, even hoog per rij, van links naar rechts en dan omlaag (nieuw naar oud).
@@ -192,6 +208,12 @@ struct TopicListView: View {
         .refreshable { await reload() }
         .task { if page == 0 { await firstLoad() } }
         .toolbar {
+            // Alleen deze categorie als gelezen markeren (als de site de knop geeft, dus ingelogd).
+            if isCategory && markReadUrl != nil && app.status.loggedIn {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { confirmMarkRead = true } label: { Label("Categorie als gelezen markeren", systemImage: "checkmark.circle") }
+                }
+            }
             if createUrl != nil && app.status.loggedIn {
                 ToolbarItem(placement: .primaryAction) {
                     Button { compose = .newTopic(createUrl: createUrl!, category: title) } label: {
@@ -203,6 +225,23 @@ struct TopicListView: View {
         .sheet(item: $compose) { kind in
             ComposeView(kind: kind) { result in newTopicUrl = result }
         }
+        .alert("\(title) als gelezen markeren?", isPresented: $confirmMarkRead) {
+            Button("Annuleer", role: .cancel) {}
+            Button("Markeer") {
+                guard let u = markReadUrl else { return }
+                Task {
+                    do {
+                        try await app.client.markCategoryRead(u, categoryUrl: url)
+                        app.showToast("\(title) is als gelezen gemarkeerd")
+                        await reload()
+                    }
+                    catch { markReadError = describe(error) }
+                }
+            }
+        } message: { Text("Alle berichten in deze categorie tellen dan als gelezen, ook op de website. Dit kun je niet ongedaan maken.") }
+        .alert("Niet gelukt", isPresented: Binding(get: { markReadError != nil }, set: { if !$0 { markReadError = nil } })) {
+            Button("OK") {}
+        } message: { Text(markReadError ?? "") }
         .navigationDestination(item: $newTopicUrl) { u in TopicView(url: u, title: "") }
     }
 
@@ -293,6 +332,7 @@ struct TopicListView: View {
         totalPages = p.totalPages
         perPage = p.perPage
         if p.createUrl != nil || replace { createUrl = p.createUrl }
+        if p.markReadUrl != nil || replace { markReadUrl = p.markReadUrl }
     }
 
     private func firstLoad() async {
@@ -623,6 +663,7 @@ extension View {
 /// Tabblad Forum: de secties en categorieën.
 struct ForumIndexView: View {
     @Environment(AppModel.self) private var app
+    @State private var askMarkRead = false
     @State private var sections: [ZeilersforumKit.Section] = []
     @State private var error: String?
     @State private var loading = false
@@ -644,6 +685,8 @@ struct ForumIndexView: View {
                 }
             }
         }
+        // Tandwiel en avatar zo diep mogelijk: dan komen ze als laatste, helemaal rechts (na het vinkje).
+        .accountAndSettingsButtons()
         .listStyle(.plain)
         .zfListBackground()
         .readingTextSize()
@@ -655,6 +698,14 @@ struct ForumIndexView: View {
         }
         .navigationTitle("Forum")
         .inlineTitle()
+        .toolbar {
+            // Eén tik naar de bevestiging.
+            if app.status.loggedIn { ToolbarItem(placement: .primaryAction) {
+                Button { askMarkRead = true } label: { Label("Alles als gelezen markeren", systemImage: "checkmark.circle") }
+            } }
+        }
+        .markAllReadConfirm(isPresented: $askMarkRead)
+        .onChange(of: app.markedAllRead) { Task { await load() } }
         .refreshable { await load() }
         .task {
             if sections.isEmpty, let c = await app.client.cachedForumIndex() { sections = c }
@@ -759,4 +810,34 @@ struct StickyBadge: View {
             .accessibilityElement()
             .accessibilityLabel("Vastgezet")
     }
+}
+
+/// "Markeer alles als gelezen" (Recent en Forum): bevestigen, versturen, melding tonen. Op de site niet terug te draaien.
+private struct MarkAllReadConfirm: ViewModifier {
+    @Binding var isPresented: Bool
+    @Environment(AppModel.self) private var app
+    @State private var error: String?
+
+    func body(content: Content) -> some View {
+        content
+            .alert("Alles als gelezen markeren?", isPresented: $isPresented) {
+                Button("Annuleer", role: .cancel) {}
+                Button("Markeer") {
+                    Task {
+                        do {
+                            try await app.client.markAllRead()
+                            app.markedAllRead += 1
+                            app.showToast("Alles is als gelezen gemarkeerd")
+                        } catch { self.error = describe(error) }
+                    }
+                }
+            } message: { Text("Alle berichten op het forum tellen dan als gelezen, ook op de website. Dit kun je niet ongedaan maken.") }
+            .alert("Niet gelukt", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+                Button("OK") {}
+            } message: { Text(error ?? "") }
+    }
+}
+
+extension View {
+    func markAllReadConfirm(isPresented: Binding<Bool>) -> some View { modifier(MarkAllReadConfirm(isPresented: isPresented)) }
 }

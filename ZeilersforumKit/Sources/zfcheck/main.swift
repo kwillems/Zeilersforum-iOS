@@ -399,6 +399,19 @@ section("Verwijderde berichten (moderators)") { _ in
     check(posts.map(\.deleted) == [false, true], "verwijderd herkend: \(posts.map(\.deleted))")
 }
 
+section("Alles als gelezen markeren") { _ in
+    let index = "https://zeilersforum.nl/index.php/forum-125/index"
+    let form = ForumParser.markAllReadForm(#"<form action="/index.php/forum-125" name="markAllForumsRead" method="post"><input type="hidden" name="view" value="category"><input type="hidden" name="task" value="markread"><input type="hidden" name="abc123" value="1"><input type="submit" value="Markeer alles als gelezen"></form>"#, url: index)
+    check(form?.postUrl == "https://zeilersforum.nl/index.php/forum-125", "formulier naar de forumindex")
+    check(form.map { $0.fields.map { "\($0.0)=\($0.1)" } } == ["view=category", "task=markread", "abc123=1"], "velden met beveiligingscode")
+    check(ForumParser.markAllReadForm("<div>geen knop</div>", url: index) == nil, "als gast geen knop")
+    check(ForumParser.markAllReadForm(#"<form name="markAllForumsRead" action="/x"><input type="hidden" name="task" value="delete"></form>"#, url: index) == nil,
+          "alleen task=markread")
+    let cat = "https://zeilersforum.nl/index.php/forum-hoofdmenu-37/fotoboek"
+    let catPage = ForumParser.parseTopics(#"<a class="kicon-button kbuttonuser" href="/index.php/forum-hoofdmenu-37/fotoboek/task-markread?abc123=1"><span class="markread"><span>x</span></span></a>"#, url: cat)
+    check(catPage.markReadUrl == "\(cat)/task-markread?abc123=1", "knop per categorie")
+}
+
 section("Favorieten en abonnementen") { _ in
     let topic = "https://zeilersforum.nl/index.php/forum-hoofdmenu-37/reisvoorbereiding-en-veiligheid/610877-gentlemen-never-sail-to-windward-maar"
     func buttons(_ fav: String, _ sub: String) -> String {

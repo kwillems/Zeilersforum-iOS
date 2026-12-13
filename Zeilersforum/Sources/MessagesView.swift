@@ -8,9 +8,10 @@ struct MessagesTab: View {
     var body: some View {
         if app.status.username == nil {
             LoginPrompt(text: "Log in om je privéberichten te lezen en te versturen.")
+                .accountAndSettingsButtons()
                 .navigationTitle("Berichten")
         } else {
-            MessagesView()
+            MessagesView(asTab: true)
         }
     }
 }
@@ -28,6 +29,8 @@ struct PmDeleteRequest: Equatable {
 
 /// Privéberichten (uddeIM): postvak in en verzonden.
 struct MessagesView: View {
+    /// Geopend als tabblad Berichten (met tandwiel en avatar), niet vanuit Recent.
+    var asTab = false
     @Environment(AppModel.self) private var app
     @State private var box = PmBox.inbox
     @State private var items: [PmSummary] = []
@@ -146,6 +149,8 @@ struct MessagesView: View {
         .animation(.easeOut(duration: 0.2), value: banner)
         .animation(.easeOut(duration: 0.2), value: restoredBanner)
         .navigationTitle("Privéberichten")
+        // Tandwiel en avatar vóór de eigen knoppen: dan komen ze als laatste, helemaal rechts. Alleen als tabblad.
+        .accountAndSettingsButtons(asTab)
         .toolbar {
             // Zoals in Mail en Foto's: "Selecteer" rechtsboven; tijdens het selecteren links "Selecteer alles",
             // rechts de prullenbak en "Klaar" (op de plek van "Selecteer").

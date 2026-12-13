@@ -27,18 +27,25 @@ struct LimeHeader: View {
         VStack(alignment: .leading, spacing: 0) {
             Text(hello).font(.subheadline).foregroundStyle(ZfColor.zfSecondary)
             // Op één regel, zodat de onderwerpen hoger op het scherm beginnen.
-            Group {
-                if newTotal > 0 {
-                    Text("\(newTotal) nieuw") + Text(" in \(withNew.count) " + (withNew.count == 1 ? "onderwerp" : "onderwerpen"))
-                        .foregroundStyle(ZfColor.zfSecondary)
-                } else {
-                    Text("Alles gelezen")
+            HStack(alignment: .firstTextBaseline) {
+                Group {
+                    if newTotal > 0 {
+                        Text("\(newTotal) nieuw") + Text(" in \(withNew.count) " + (withNew.count == 1 ? "onderwerp" : "onderwerpen"))
+                            .foregroundStyle(ZfColor.zfSecondary)
+                    } else {
+                        Text("Alles gelezen")
+                    }
+                }
+                .font(.title2.weight(.semibold))
+                .tracking(-0.5)
+                .foregroundStyle(ZfColor.zfText)
+                .lineLimit(1).minimumScaleFactor(0.8)
+                Spacer(minLength: 8)
+                // Precies waar je de tellers ziet: alles in één keer als gelezen markeren (met bevestiging).
+                if loggedIn && newTotal > 0 {
+                    Button("Markeer als gelezen") { app.askMarkAllRead = true }.font(.subheadline)
                 }
             }
-            .font(.title2.weight(.semibold))
-            .tracking(-0.5)
-            .foregroundStyle(ZfColor.zfText)
-            .lineLimit(1).minimumScaleFactor(0.8)
             .padding(.top, 2)
 
             GeometryReader { g in

@@ -37,6 +37,8 @@ public struct TopicsPage: Sendable {
     public var createUrl: String?
     public var title: String
     public var loggedIn: Bool
+    /// Knop "Markeer forum als gelezen" van een categorie (alleen ingelogd; met de beveiligingscode van de site).
+    public var markReadUrl: String? = nil
 }
 
 public enum MemberRole: String, Sendable {
