@@ -270,6 +270,8 @@ struct TabStack<Root: View>: View {
     @State private var composer = ComposeHost()
     /// Breedte van het paneel bij het begin van het slepen aan de greep.
     @State private var dragOffset: CGFloat = 0
+    /// Hoogte van het blad op de iPhone: half scherm of helemaal omhoog (volledig scherm).
+    @State private var detent: PresentationDetent = .medium
     @State private var dragging = false
     @Environment(AppModel.self) private var app
     /// De echte breedte-klasse (zie TabBarAtBottom: de TabView zelf krijgt "compact").
@@ -310,13 +312,31 @@ struct TabStack<Root: View>: View {
                 // Half scherm, het onderwerp erboven blijft bruikbaar; of helemaal omhoog (volledig scherm, onthouden).
                 composeView(kind)
                     // Volledig scherm = het blad helemaal omhoog (ook met de knop).
-                    .presentationDetents([.medium, .large], selection: Binding(
-                        get: { composer.full ? .large : .medium },
-                        set: { composer.full = $0 == .large }))
+                    // Een eigen @State: een Binding die alleen composer.full leest, werd binnen het blad niet
+                    // bijgewerkt, zodat de knop het blad niet omhoog bracht (getest op de iPhone, 13 december).
+                    .presentationDetents([.medium, .large], selection: $detent)
                     .presentationBackgroundInteraction(.enabled(upThrough: .medium))
             }
         }
-        .onChange(of: composer.kind?.id) { app.composing = composer.kind != nil }
+        .onChange(of: composer.kind?.id) {
+            app.composing = composer.kind != nil
+            detent = composer.full ? .large : .medium
+        }
+        .onChange(of: composer.full) {
+            guard composer.full else {
+                // Terug naar half scherm: iOS houdt het blad hoog zolang het tekstvak actief is; eerst loslaten.
+                #if canImport(UIKit)
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                #endif
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 80_000_000)
+                    detent = .medium
+                }
+                return
+            }
+            detent = .large
+        }
+        .onChange(of: detent) { if (detent == .large) != composer.full { composer.full = detent == .large } }
         // Ander account of uitgelogd: ook het open schrijfvak en de geopende schermen van dit tabblad horen bij de
         // vorige sessie; weg ermee (broncodereview 13 december 2026, I2). De inhoud van het tabblad zelf begint al
         // opnieuw via .id(accountKey).
