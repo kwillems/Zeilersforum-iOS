@@ -46,6 +46,9 @@ final class AppModel {
     var pmDeleteRequest: PmDeleteRequest?
     /// Gaat omhoog na "Markeer alles als gelezen": Recent en Forum laden dan opnieuw, zonder tellers.
     var markedAllRead = 0
+    /// Er staat een schrijfvak open bij een onderwerp: dan geen zwevende menubalk (Lime), die anders over het
+    /// schrijfvak ligt.
+    var composing = false
     /// "Markeer als gelezen" bij de tellers van Recent gekozen: vraag om bevestiging (zie markAllReadConfirm).
     var askMarkAllRead = false
     /// Korte melding onderin het scherm (zoals een toast op Android); verdwijnt na een paar seconden.
@@ -162,7 +165,7 @@ struct RootView: View {
         .tabBarAtBottom()
         .overlay(alignment: .bottom) {
             // Lime: geen gewone tabbladbalk, maar een zwevende donkere pil.
-            if style == .lime {
+            if style == .lime && !app.composing {
                 FloatingNav(selected: $tab, pmUnread: app.status.pmUnread ?? 0)
                     .padding(.bottom, 4)
             }
@@ -219,11 +222,155 @@ private struct FloatingNav: View {
 
 /// Een NavigationStack per tabblad. Links naar onderwerpen van het forum (in berichten)
 /// openen hier in de app; andere links in de browser.
+/// Het schrijfvak van een tabblad. Staat buiten de navigatie (als inspector om de NavigationStack): op de iPad een
+/// paneel naast het onderwerp, op de iPhone een blad op half scherm, met het onderwerp erboven nog te scrollen.
+@MainActor @Observable
+final class ComposeHost {
+    private(set) var kind: ComposeKind?
+    /// Citaat dat er bij een al open schrijfvak bij komt.
+    var extraQuote: String?
+    /// iPad: deel van de breedte voor het paneel (blijft bewaard zolang de app open is). Versleepbaar aan de greep op
+    /// de scheidslijn; de knop Breder/Smaller wisselt tussen 45% en 60%.
+    var fraction: CGFloat = {
+        let v = UserDefaults.standard.double(forKey: Settings.composerFractionKey)
+        return v > 0 ? CGFloat(v) : 0.45
+    }() {
+        didSet { UserDefaults.standard.set(Double(fraction), forKey: Settings.composerFractionKey) }
+    }
+    var wide: Bool {
+        get { fraction >= 0.55 }
+        set { fraction = newValue ? 0.6 : 0.45 }
+    }
+    /// Het schrijfvak over het hele scherm (knop "Volledig scherm"); het onderwerp blijft eronder staan. Onthouden voor
+    /// de volgende keer, net als de breedte.
+    var full = UserDefaults.standard.bool(forKey: Settings.composerFullKey) {
+        didSet { UserDefaults.standard.set(full, forKey: Settings.composerFullKey) }
+    }
+    private var onDone: ((String?) -> Void)?
+
+    /// Opent het schrijfvak; staat er al een open, dan gebeurt er niets (zo raak je geen tekst kwijt).
+    func open(_ k: ComposeKind, onDone: @escaping (String?) -> Void) {
+        guard kind == nil else { return }
+        self.onDone = onDone
+        kind = k
+    }
+    /// Zet een citaat bij de lopende tekst; false als er geen schrijfvak open is.
+    func addQuote(_ q: String) -> Bool {
+        guard kind != nil else { return false }
+        extraQuote = q
+        return true
+    }
+    func done(_ result: String?) { onDone?(result) }
+    func close() { kind = nil; onDone = nil; extraQuote = nil }
+}
+
 struct TabStack<Root: View>: View {
     @ViewBuilder var root: () -> Root
     @State private var path = NavigationPath()
+    @State private var composer = ComposeHost()
+    /// Breedte van het paneel bij het begin van het slepen aan de greep.
+    @State private var dragOffset: CGFloat = 0
+    @State private var dragging = false
+    @Environment(AppModel.self) private var app
+    /// De echte breedte-klasse (zie TabBarAtBottom: de TabView zelf krijgt "compact").
+    @Environment(\.restoredSizeClass) private var restored
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    private var regular: Bool { (restored ?? sizeClass) == .regular }
 
     var body: some View {
+        // Het schrijfvak staat naast het onderwerp (iPad, ook rechtop) of als blad op half scherm (iPhone), zodat je
+        // tijdens het schrijven kunt blijven lezen en scrollen. Een eigen paneel, geen inspector: die legt zich op een
+        // rechtopstaande iPad over het onderwerp heen en gaat dicht bij een tik ernaast.
+        GeometryReader { geo in
+            let panel = regular && composer.kind != nil
+            let range = fractionRange(geo.size.width)
+            let panelWidth = geo.size.width * min(range.upperBound, max(range.lowerBound, composer.fraction))
+            // Het onderwerp houdt zijn breedte, ook bij volledig scherm (dan ligt het schrijfvak eroverheen): zo wordt
+            // het niet opnieuw opgemaakt en blijft het staan waar je was. Het schrijfvak staat steeds op dezelfde plek
+            // in de opbouw, zodat de tekst blijft staan bij wisselen.
+            ZStack(alignment: .trailing) {
+                stack.padding(.trailing, panel ? panelWidth + Self.handleWidth : 0)
+                if panel, let kind = composer.kind {
+                    HStack(spacing: 0) {
+                        if !composer.full { sideHandle(totalWidth: geo.size.width) }
+                        composeView(kind)
+                            .frame(width: composer.full ? geo.size.width : panelWidth)
+                    }
+                    .transition(.move(edge: .trailing))
+                }
+            }
+            .animation(.easeInOut(duration: 0.25), value: composer.kind?.id)
+            .animation(.easeInOut(duration: 0.25), value: composer.wide)
+            .animation(.easeInOut(duration: 0.25), value: composer.full)
+        }
+        .environment(composer)
+        .sheet(isPresented: Binding(get: { !regular && composer.kind != nil }, set: { if !$0 { composer.close() } })) {
+            if let kind = composer.kind {
+                // Half scherm, het onderwerp erboven blijft bruikbaar; of helemaal omhoog (volledig scherm, onthouden).
+                composeView(kind)
+                    // Volledig scherm = het blad helemaal omhoog (ook met de knop).
+                    .presentationDetents([.medium, .large], selection: Binding(
+                        get: { composer.full ? .large : .medium },
+                        set: { composer.full = $0 == .large }))
+                    .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+            }
+        }
+        .onChange(of: composer.kind?.id) { app.composing = composer.kind != nil }
+        .restoringSizeClass()
+    }
+
+    /// Greep op de scheidslijn tussen onderwerp en paneel: slepen maakt het paneel breder of smaller (30-70%).
+    /// Grenzen voor het paneel: het onderwerp houdt minstens 30% en 300 punten, het paneel minstens 30% en 320 punten.
+    private static var handleWidth: CGFloat { 18 }
+
+    private func fractionRange(_ total: CGFloat) -> ClosedRange<CGFloat> {
+        let lo = max(0.3, 320 / total)
+        let hi = min(0.75, 1 - max(0.3, 300 / total))
+        return lo...max(lo, hi)
+    }
+
+    /// Greep op de scheidslijn tussen onderwerp en paneel. Tijdens het slepen schuift alleen de greep mee (met een
+    /// lijn over de hele hoogte); pas bij loslaten krijgt het paneel de nieuwe breedte. Anders worden alle berichten
+    /// bij elke beweging opnieuw opgemaakt, en dat schokt.
+    private func sideHandle(totalWidth: CGFloat) -> some View {
+        let range = fractionRange(totalWidth)
+        // Hoe ver de greep mag: binnen de grenzen van het paneel.
+        let minOffset = (composer.fraction - range.upperBound) * totalWidth
+        let maxOffset = (composer.fraction - range.lowerBound) * totalWidth
+        let offset = min(maxOffset, max(minOffset, dragOffset))
+        return ZStack {
+            Rectangle().fill(Color.secondary.opacity(dragging ? 0.3 : 0.15))
+            Capsule().fill(Color.secondary.opacity(dragging ? 0.9 : 0.6)).frame(width: 5, height: 44)
+        }
+        .frame(width: Self.handleWidth)
+        .contentShape(Rectangle())
+        .offset(x: offset)
+        .zIndex(1)
+        .gesture(
+            DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                .onChanged { g in dragging = true; dragOffset = g.translation.width }
+                .onEnded { _ in
+                    let new = composer.fraction - offset / totalWidth
+                    dragging = false
+                    dragOffset = 0
+                    withAnimation(.easeInOut(duration: 0.2)) { composer.fraction = min(range.upperBound, max(range.lowerBound, new)) }
+                }
+        )
+        .accessibilityLabel("Scheidslijn")
+        .accessibilityHint("Sleep om het schrijfvak breder of smaller te maken")
+    }
+
+    private func composeView(_ kind: ComposeKind) -> some View {
+        ComposeView(kind: kind, onDone: { composer.done($0) }, close: { composer.close() },
+                    addQuote: Binding(get: { composer.extraQuote }, set: { composer.extraQuote = $0 }),
+                    wide: Binding(get: { composer.wide }, set: { composer.wide = $0 }),
+                    full: Binding(get: { composer.full }, set: { composer.full = $0 }))
+            .id(kind.id)
+            .environment(composer)
+    }
+
+    private var stack: some View {
         NavigationStack(path: $path) {
             root()
                 .limeTabLogo()
@@ -247,7 +394,6 @@ struct TabStack<Root: View>: View {
                 }
         }
         .readingWidth()
-        .restoringSizeClass()
         .environment(\.navigate, { path.append($0) })
         .environment(\.openURL, OpenURLAction { url in
             let s = url.absoluteString
@@ -260,6 +406,7 @@ struct TabStack<Root: View>: View {
             // of de eigen link van een andere app zijn; die worden geweigerd (veiligheidsreview, N-01).
             return SafeLinks.isSafe(url) ? .systemAction : .discarded
         })
+        .environment(composer)
     }
 }
 

@@ -29,7 +29,8 @@ struct TopicView: View {
     @State private var loading = false
     @State private var error: String?
     @State private var scrollTarget: String?
-    @State private var compose: ComposeKind?
+    /// Het schrijfvak staat naast of onder het onderwerp (zie ComposeHost, TabStack).
+    @Environment(ComposeHost.self) private var composer
     @State private var gallery: Gallery?
     @State private var askPage = false
     @State private var pageInput = ""
@@ -206,7 +207,7 @@ struct TopicView: View {
                                  canReply: replyUrl != nil && app.status.loggedIn,
                                  onImage: { open(post: row.post, image: $0) },
                                  onQuote: { quote(row.post) },
-                                 onEdit: { if let e = row.post.editUrl { compose = .edit(editUrl: e) } },
+                                 onEdit: { if let e = row.post.editUrl { composer.open(.edit(editUrl: e)) { _ in Task { await afterPosting() } } } },
                                  onDelete: { deleting = row.post },
                                  // Ingelogd via het meldformulier van het forum; als gast per e-mail aan de beheerders.
                                  onReport: row.post.reportUrl == nil && app.status.loggedIn ? nil : {
@@ -326,9 +327,15 @@ struct TopicView: View {
         .inlineTitle()
         .toolbar { toolbar }
         .task { if !started { started = true; await start() } }
-        .sheet(item: $compose) { kind in
-            ComposeView(kind: kind) { _ in Task { await afterPosting() } }
+        #if DEBUG
+        // Alleen ontwikkelversie (simulator): schrijfvak openen zonder in te loggen, om het paneel te testen.
+        .task {
+            if ProcessInfo.processInfo.arguments.contains("-zfComposeTest") {
+                composer.open(.reply(replyUrl: url, title: topicTitle, quote: nil)) { _ in }
+            }
         }
+        #endif
+
         .galleryCover(item: $gallery)
         .alert("Naar pagina", isPresented: $askPage) {
             TextField("1–\(totalPages)", text: $pageInput).numberKeyboard()
@@ -397,8 +404,9 @@ struct TopicView: View {
                         }
                         .buttonStyle(.bordered)
                         .background(.regularMaterial, in: Capsule())
-                    } else if canReply {
-                        Button { compose = .reply(replyUrl: replyUrl!, title: topicTitle, quote: nil) } label: {
+                    } else if canReply && composer.kind == nil {
+                        // Staat het schrijfvak al open, dan geen knop "Reageer" (er kan er maar één open).
+                        Button { composer.open(.reply(replyUrl: replyUrl!, title: topicTitle, quote: nil)) { _ in Task { await afterPosting() } } } label: {
                             Label("Reageer", systemImage: "arrowshape.turn.up.left.fill")
                                 .padding(.horizontal, 6).padding(.vertical, 4)
                         }
@@ -991,7 +999,10 @@ struct TopicView: View {
     private func quote(_ post: Post) {
         guard let r = replyUrl else { return }
         let q = "[quote=\"\(post.author)\" post=\(post.id)]\(post.plainText)[/quote]\n"
-        compose = .reply(replyUrl: r, title: topicTitle, quote: q)
+        // Schrijfvak al open: het citaat bij de lopende tekst zetten, niet opnieuw beginnen.
+        if !composer.addQuote(q) {
+            composer.open(.reply(replyUrl: r, title: topicTitle, quote: q)) { _ in Task { await afterPosting() } }
+        }
     }
 
     /// Negeren kan bij iedereen behalve jezelf.

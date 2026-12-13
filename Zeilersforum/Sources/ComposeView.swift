@@ -49,6 +49,17 @@ struct ComposeView: View {
     let kind: ComposeKind
     /// Na versturen; bij een nieuw onderwerp met het adres ervan.
     let onDone: (String?) -> Void
+    /// Sluiten als het schrijfvak naast of onder het onderwerp staat (inspector); anders gewoon dismiss.
+    var close: (() -> Void)? = nil
+    /// Citaat dat er tijdens het schrijven bij komt ("Citeer" bij een ander bericht); wordt achter de tekst gezet.
+    var addQuote: Binding<String?> = .constant(nil)
+    /// Paneel naast het onderwerp (iPad): smal of breed. nil = geen paneel (gewoon blad).
+    var wide: Binding<Bool>? = nil
+    /// Schrijfvak over het hele scherm (knop "Volledig scherm"); nil = geen knop (gewoon blad).
+    var full: Binding<Bool>? = nil
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    private func closeView() { if let close { close() } else { dismiss() } }
 
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -106,7 +117,29 @@ struct ComposeView: View {
             .inlineTitle()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Annuleer") { if dirty { confirmDiscard = true } else { dismiss() } }
+                    Button("Annuleer") { if dirty { confirmDiscard = true } else { closeView() } }
+                }
+                // iPad: het paneel breder (meer ruimte om te schrijven) of smaller (meer van het onderwerp te zien).
+                // Volledig scherm: meer ruimte om te schrijven; met dezelfde knop terug naar het onderwerp.
+                if wide != nil || full != nil {
+                    ToolbarItem(placement: .principal) {
+                        HStack(spacing: 16) {
+                            if let wide, sizeClass == .regular, full?.wrappedValue != true {
+                                Button { withAnimation { wide.wrappedValue.toggle() } } label: {
+                                    Label(wide.wrappedValue ? "Smaller" : "Breder",
+                                          systemImage: wide.wrappedValue ? "arrow.right.to.line" : "arrow.left.to.line")
+                                }
+                                .labelStyle(.titleAndIcon)
+                            }
+                            if let full {
+                                Button { withAnimation(.easeInOut(duration: 0.25)) { full.wrappedValue.toggle() } } label: {
+                                    Image(systemName: full.wrappedValue ? "arrow.down.right.and.arrow.up.left"
+                                                                        : "arrow.up.left.and.arrow.down.right")
+                                }
+                                .accessibilityLabel(full.wrappedValue ? "Terug naar het onderwerp" : "Volledig scherm")
+                            }
+                        }
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if sending { ProgressView() } else {
@@ -115,7 +148,7 @@ struct ComposeView: View {
                 }
             }
             .confirmationDialog("Weggooien wat je hebt geschreven?", isPresented: $confirmDiscard, titleVisibility: .visible) {
-                Button("Weggooien", role: .destructive) { dismiss() }
+                Button("Weggooien", role: .destructive) { closeView() }
             }
             .alert("Emoji worden weggelaten", isPresented: Binding(get: { !droppedEmoji.isEmpty }, set: { if !$0 { droppedEmoji = [] } })) {
                 Button("Aanpassen", role: .cancel) {}
@@ -137,6 +170,12 @@ struct ComposeView: View {
             .onChange(of: photoItems) { Task { await addPhotos() } }
         }
         .interactiveDismissDisabled(dirty)
+        .onChange(of: addQuote.wrappedValue) {
+            guard let q = addQuote.wrappedValue else { return }
+            let t = value.text
+            value = EditorText(t + (t.isEmpty || t.hasSuffix("\n") ? "" : "\n") + q)
+            addQuote.wrappedValue = nil
+        }
         .task {
             guard form == nil else { return }
             // Wat al bekend is meteen in het berichtveld, zodat je direct kunt beginnen.
@@ -307,7 +346,7 @@ struct ComposeView: View {
                 try await app.client.pmSend(form, text: value.text, toName: nil, copyToMe: copyToMe)
             }
             onDone(result)
-            dismiss()
+            closeView()
         } catch { sendError = describe(error) }
     }
 

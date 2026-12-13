@@ -16,6 +16,10 @@ enum Settings {
     static let hideTopicsKey = "hideTopics"
     /// Opmaakbalk bovenaan (boven het berichtveld) in plaats van onderaan (boven het toetsenbord).
     static let editorToolbarTopKey = "editorToolbarTop"
+    /// Schrijfvak bij het onderwerp, zoals je het de vorige keer achterliet: volledig scherm, en de gesleepte breedte
+    /// op de iPad. Geen instelling: de app onthoudt het.
+    static let composerFullKey = "composerFull"
+    static let composerFractionKey = "composerFraction"
     /// Weergave: "system" (iOS volgen), "light" of "dark".
     static let themeModeKey = "themeMode"
     /// Classic, Clean of Lime.
