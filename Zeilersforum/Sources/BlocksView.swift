@@ -7,6 +7,9 @@ struct BlocksView: View {
     /// Tik op een foto: het adres van de grote versie (de link eromheen) of de foto zelf.
     var onImage: (String) -> Void = { _ in }
     var depth = 0
+    /// Alleen plaatjes van het forum zelf vanzelf laden; andere pas na een tik (privéberichten, veiligheidscheck
+    /// 13 december 2026, V-01: anders ziet de server van de afzender wanneer en vanaf welk adres je het bericht opent).
+    var onlyForumImagesAuto = false
 
     var body: some View {
         content.tint(ZfColor.zfLink)
@@ -19,11 +22,11 @@ struct BlocksView: View {
                 case .text(let html):
                     RichTextView(html: html)
                 case .image(let src, let link):
-                    PostImage(src: src) { onImage(bigImage(src: src, link: link)) }
+                    PostImage(src: src, onlyForum: onlyForumImagesAuto) { onImage(bigImage(src: src, link: link)) }
                 case .quote(let inner, let author):
-                    QuoteBox(blocks: inner, author: author, onImage: onImage, depth: depth)
+                    QuoteBox(blocks: inner, author: author, onImage: onImage, depth: depth, onlyForumImagesAuto: onlyForumImagesAuto)
                 case .spoiler(let title, let inner):
-                    SpoilerBox(title: title, blocks: inner, onImage: onImage, depth: depth)
+                    SpoilerBox(title: title, blocks: inner, onImage: onImage, depth: depth, onlyForumImagesAuto: onlyForumImagesAuto)
                 case .video(let url):
                     if let u = URL(string: url) {
                         Link(destination: u) {
@@ -53,6 +56,7 @@ private struct QuoteBox: View {
     let author: String?
     let onImage: (String) -> Void
     let depth: Int
+    let onlyForumImagesAuto: Bool
 
     @Environment(AppModel.self) private var app
     @State private var reveal = false
@@ -70,7 +74,7 @@ private struct QuoteBox: View {
                     if let author {
                         Text("\(author) schreef:").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
                     }
-                    BlocksView(blocks: blocks, onImage: onImage, depth: depth + 1)
+                    BlocksView(blocks: blocks, onImage: onImage, depth: depth + 1, onlyForumImagesAuto: onlyForumImagesAuto)
                 }
             }
         }
@@ -91,6 +95,7 @@ private struct SpoilerBox: View {
     let blocks: [Block]
     let onImage: (String) -> Void
     let depth: Int
+    let onlyForumImagesAuto: Bool
 
     @State private var open = false
 
@@ -110,7 +115,7 @@ private struct SpoilerBox: View {
             .buttonStyle(.plain)
             .accessibilityHint(open ? "Verbergt de inhoud" : "Toont de inhoud")
             if open {
-                BlocksView(blocks: blocks, onImage: onImage, depth: depth + 1)
+                BlocksView(blocks: blocks, onImage: onImage, depth: depth + 1, onlyForumImagesAuto: onlyForumImagesAuto)
                     .padding(.horizontal, 12).padding(.bottom, 12)
             }
         }
@@ -123,6 +128,8 @@ private struct SpoilerBox: View {
 struct PostImage: View {
     let src: String
     var maxHeight: CGFloat = 420
+    /// Alleen vanzelf laden als de foto van het forum komt (zie `BlocksView.onlyForumImagesAuto`).
+    var onlyForum = false
     /// Hoe groot (in punten) de foto hooguit getoond wordt: een miniatuur, of de breedte van de leeskolom.
     static func maxPoints(forHeight h: CGFloat) -> CGFloat { h <= 120 ? 200 : 720 }
     let onTap: () -> Void
@@ -132,7 +139,8 @@ struct PostImage: View {
     @State private var revealed = false
 
     private var autoLoad: Bool {
-        switch ImageMode(rawValue: modeRaw) ?? .always {
+        if onlyForum && !ForumUrls.isForum(URL(string: src)) { return false }
+        return switch ImageMode(rawValue: modeRaw) ?? .always {
         case .always: true
         case .wifiOnly: app.network.onWifi
         case .onTap: false
@@ -162,12 +170,20 @@ struct PostImage: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             Button { revealed = true } label: {
-                Label("Foto bekijken", systemImage: "photo")
+                Label(externalHost.map { "Foto bekijken (\($0))" } ?? "Foto bekijken", systemImage: "photo")
                     .padding(.vertical, 8).padding(.horizontal, 12)
                     .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
             }
             .buttonStyle(.plain)
         }
+    }
+}
+
+extension PostImage {
+    /// De server van een foto buiten het forum, zodat je ziet waar hij vandaan komt voordat je hem laadt.
+    fileprivate var externalHost: String? {
+        guard let host = URL(string: src)?.host(), !ForumUrls.isForumHost(host) else { return nil }
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 }
 

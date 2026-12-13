@@ -353,7 +353,7 @@ struct PmView: View {
                             Text(m.date).font(.caption).foregroundStyle(.secondary)
                         }
                     }
-                    BlocksView(blocks: m.blocks) { gallery = Gallery(urls: [$0], index: 0) }
+                    BlocksView(blocks: m.blocks, onImage: { gallery = Gallery(urls: [$0], index: 0) }, onlyForumImagesAuto: true)
                 }
                 .padding()
                 .readingTextSize()

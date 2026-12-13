@@ -62,7 +62,7 @@ public enum ForumParser {
             title: (doc.one("div.kheader h1 span, div.kheader h2 span, div.kheader h3 span")?.txt ?? "")
                 .removingPrefix("Onderwerpen in de categorie:").trimmed,
             loggedIn: isLoggedIn(doc),
-            markReadUrl: doc.one("a[href*=/task-markread]").map { fixUrl($0.abs("href")) }
+            markReadUrl: toolbarButton(doc, "/task-markread").map { fixUrl($0.abs("href")) }
         )
     }
 
@@ -202,10 +202,18 @@ public enum ForumParser {
     /// "task-favorite" en "task-subscribe" niet, dus de twee standen zijn niet te verwarren.
     public static func topicFlags(_ html: String, url: String) -> TopicFlags { topicFlags(parseDoc(html, url)) }
 
+    /// De knoppen van Kunena (knoppenbalk boven en onder een onderwerp of categorie). Alleen daar zoeken: een link in
+    /// een bericht kan hetzelfde adres hebben, maar niet deze klasse in deze balk (veiligheidscheck 13 december 2026,
+    /// V-02). Zelfde als Android.
+    static func toolbarButton(_ doc: Document, _ hrefPart: String) -> Element? {
+        doc.all("td.klist-actions-forum a.kicon-button, div.kmessage-buttons-row a.kicon-button")
+            .first { $0.at("href").contains(hrefPart) }
+    }
+
     static func topicFlags(_ doc: Document) -> TopicFlags {
         func find(_ kind: String) -> (String, Bool)? {
-            if let a = doc.one("a[href*=/task-un\(kind)]") { return (fixUrl(a.abs("href")), true) }
-            if let a = doc.one("a[href*=/task-\(kind)]") { return (fixUrl(a.abs("href")), false) }
+            if let a = toolbarButton(doc, "/task-un\(kind)") { return (fixUrl(a.abs("href")), true) }
+            if let a = toolbarButton(doc, "/task-\(kind)") { return (fixUrl(a.abs("href")), false) }
             return nil
         }
         let fav = find("favorite"), sub = find("subscribe")
