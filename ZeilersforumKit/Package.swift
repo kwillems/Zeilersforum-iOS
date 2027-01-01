@@ -12,7 +12,7 @@ let package = Package(
     ],
     dependencies: [
         // Precies de nagekeken versie, zodat zfcheck en de app dezelfde gebruiken (broncodereview iOS).
-        .package(url: "https://github.com/scinfu/SwiftSoup.git", exact: "2.14.5"),
+        .package(url: "https://github.com/scinfu/SwiftSoup.git", exact: "2.15.1"),
     ],
     targets: [
         .target(
